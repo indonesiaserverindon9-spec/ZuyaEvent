@@ -38,6 +38,7 @@ import java.util.*;
 import java.util.concurrent.ThreadLocalRandom;
 
 public final class ZuyaEvent extends JavaPlugin implements Listener {
+    private final Set<UUID> registered = new HashSet<>();
     private final Set<UUID> joined = new HashSet<>();
     private final Set<UUID> alive = new HashSet<>();
     private boolean running;
@@ -60,69 +61,135 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
 
     @Override
     public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
-        if (sender instanceof Player p) menu(p);
+        if (!(sender instanceof Player p)) return true;
+        if (cmd.getName().equals("event")) memberMenu(p);
+        else adminMenu(p);
         return true;
     }
 
-    private void menu(Player p) {
-        show(p, DialogBase.builder(mm("<gradient:#00e5ff:#b388ff><bold>ZUYA EVENT")).build(),
+    private void memberMenu(Player p) {
+        show(p, DialogBase.builder(mm("<gradient:#00e5ff:#b388ff><bold>EVENT ZUYA")).build(),
+            DialogType.multiAction(List.of(
+                button(open("uhc") ? "<green>⚔ Speed UHC (Gabung)" : "<gray>🔒 Speed UHC (Tutup)", (v, a) -> join(p, "uhc")),
+                button(open("purge") ? "<red>☠ The Purge (Gabung)" : "<gray>🔒 The Purge (Tutup)", (v, a) -> join(p, "purge"))
+            )).columns(1).exitAction(ActionButton.builder(mm("Tutup")).build()).build());
+    }
+
+    private void join(Player p, String type) {
+        Location arena = getConfig().getLocation("arena-" + type);
+        if (!open(type) || (running && type.equals("uhc"))) {
+            p.sendMessage(mm("<red>Event sedang ditutup."));
+        } else if (arena == null || !arena.isWorldLoaded()) {
+            p.sendMessage(mm("<red>Arena belum diatur admin."));
+        } else if (!alive.contains(p.getUniqueId())) {
+            if (type.equals("uhc")) registered.add(p.getUniqueId());
+            else registered.remove(p.getUniqueId());
+            p.teleportAsync(arena);
+            p.sendMessage(mm("<green>Kamu masuk arena."));
+        }
+    }
+
+    private boolean open(String type) {
+        return getConfig().getBoolean("open-" + type, false);
+    }
+
+    private void adminMenu(Player p) {
+        show(p, DialogBase.builder(mm("<gradient:#00e5ff:#b388ff><bold>ADMIN EVENT")).build(),
             DialogType.multiAction(List.of(
                 button(running ? "<red>■ Stop Speed UHC" : "<green>▶ Mulai Speed UHC", (v, a) -> {
                     if (running) stop(); else start(p);
                 }),
                 button("<yellow>⚙ Pengaturan UHC", (v, a) -> settings(p)),
-                button("<dark_red>☠ The Purge (segera)", (v, a) -> p.sendMessage(mm("<gray>The Purge belum dibuat.")))
-            )).columns(1).exitAction(ActionButton.builder(mm("Tutup")).build()).build());
+                toggle(p, "uhc", "Speed UHC"),
+                arenaButton(p, "uhc", "Speed UHC"),
+                toggle(p, "purge", "The Purge"),
+                arenaButton(p, "purge", "The Purge")
+            )).columns(2).exitAction(ActionButton.builder(mm("Tutup")).build()).build());
+    }
+
+    private ActionButton toggle(Player p, String type, String name) {
+        return button(name + (open(type) ? ": <green>ON" : ": <red>OFF"), (v, a) -> {
+            if (!p.hasPermission("zuyaevent.admin")) return;
+            getConfig().set("open-" + type, !open(type));
+            saveConfig();
+            adminMenu(p);
+        });
+    }
+
+    private ActionButton arenaButton(Player p, String type, String name) {
+        return button("<aqua>⌖ Set arena " + name, (v, a) -> {
+            if (!p.hasPermission("zuyaevent.admin")) return;
+            getConfig().set("arena-" + type, p.getLocation());
+            saveConfig();
+            p.sendMessage(mm("<green>Arena " + name + " disimpan."));
+            adminMenu(p);
+        });
     }
 
     private void settings(Player p) {
         String[][] fields = {
             {"uhc-title", "Judul scoreboard"}, {"pvp-minutes", "PvP on (menit)"},
             {"apple-chance", "Peluang apel (0-100)"}, {"tool-enchant", "Enchant tools (nama:level)"},
-            {"sword-enchant", "Enchant sword (nama:level)"}, {"radius", "Radius arena"}};
+            {"sword-enchant", "Enchant sword (nama:level)"}, {"radius", "Radius awal border"},
+            {"shrink-start", "Border mulai menyusut (menit ke)"},
+            {"shrink-per-minute", "Susut radius per menit (blok)"}, {"min-radius", "Radius paling kecil"}};
         List<DialogInput> inputs = new ArrayList<>();
         for (String[] f : fields) {
             inputs.add(DialogInput.text(f[0].replace('-', '_'), mm(f[1]))
-                .initial(getConfig().getString(f[0], "")).maxLength(100).build());
+                .initial(text(f[0])).maxLength(100).build());
         }
         show(p, DialogBase.builder(mm("<yellow><bold>Pengaturan Speed UHC")).inputs(inputs).build(),
             DialogType.confirmation(
                 button("<green>Simpan", (v, a) -> {
                     for (String[] f : fields) {
                         String value = v.getText(f[0].replace('-', '_'));
-                        if (value != null) getConfig().set(f[0], value.trim());
+                        if (value != null && !value.isBlank()) getConfig().set(f[0], value.trim());
                     }
                     saveConfig();
-                    menu(p);
+                    adminMenu(p);
                 }),
-                button("<gray>Batal", (v, a) -> menu(p))));
+                button("<gray>Batal", (v, a) -> adminMenu(p))));
     }
 
     private void start(Player admin) {
-        if (running) return;
+        if (running || !admin.hasPermission("zuyaevent.admin")) return;
+        Location arena = getConfig().getLocation("arena-uhc");
+        if (arena == null || !arena.isWorldLoaded()) {
+            admin.sendMessage(mm("<red>Set arena Speed UHC dulu."));
+            return;
+        }
+        List<Player> players = new ArrayList<>();
+        for (Player p : Bukkit.getOnlinePlayers()) {
+            if (registered.contains(p.getUniqueId())) players.add(p);
+        }
+        if (players.isEmpty()) {
+            admin.sendMessage(mm("<red>Belum ada yang gabung lewat /event."));
+            return;
+        }
         running = true;
         elapsed = 0;
-        world = admin.getWorld();
+        world = arena.getWorld();
         WorldBorder border = world.getWorldBorder();
         oldCenter = border.getCenter();
         oldSize = border.getSize();
-        Location center = admin.getLocation();
         int radius = (int) Math.max(50, number("radius", 500));
-        border.setCenter(center);
+        border.setCenter(arena);
         border.setSize(radius * 2.0);
 
         ThreadLocalRandom r = ThreadLocalRandom.current();
-        for (Player p : Bukkit.getOnlinePlayers()) {
-            if (p.getGameMode() == GameMode.SPECTATOR) continue;
+        for (Player p : players) {
             joined.add(p.getUniqueId());
             alive.add(p.getUniqueId());
             p.setGameMode(GameMode.SURVIVAL);
             p.setHealth(p.getAttribute(Attribute.MAX_HEALTH).getValue());
             p.setFoodLevel(20);
-            int x = center.getBlockX() + r.nextInt(-radius + 10, radius - 10);
-            int z = center.getBlockZ() + r.nextInt(-radius + 10, radius - 10);
+            int x = arena.getBlockX() + r.nextInt(-radius + 10, radius - 10);
+            int z = arena.getBlockZ() + r.nextInt(-radius + 10, radius - 10);
             p.teleportAsync(new Location(world, x + 0.5, world.getHighestBlockYAt(x, z) + 1, z + 0.5));
         }
+        registered.clear();
+        getConfig().set("open-uhc", false);
+        saveConfig();
         Bukkit.broadcast(mm("<gold><bold>Speed UHC dimulai! <gray>Cari resource dulu."));
     }
 
@@ -144,16 +211,24 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         elapsed++;
         long left = pvpSeconds() - elapsed;
         if (left == 0) Bukkit.broadcast(mm("<red><bold>PVP ON!"));
-        String pvp = left > 0 ? "<yellow>PvP: <white>" + time(left) : "<red><bold>PvP ON";
+
+        WorldBorder border = world.getWorldBorder();
+        long shrinkAt = (long) (number("shrink-start", 10) * 60);
+        double min = Math.max(10, number("min-radius", 50)) * 2;
+        if (elapsed == shrinkAt) Bukkit.broadcast(mm("<red>Border mulai menyusut!"));
+        if (elapsed > shrinkAt && border.getSize() > min) {
+            double step = Math.max(0, number("shrink-per-minute", 40)) * 2 / 60.0;
+            border.setSize(Math.max(min, border.getSize() - step));
+        }
 
         Scoreboard board = Bukkit.getScoreboardManager().getNewScoreboard();
-        Objective obj = board.registerNewObjective("uhc", Criteria.DUMMY,
-            mm(getConfig().getString("uhc-title", "SPEED UHC")));
+        Objective obj = board.registerNewObjective("uhc", Criteria.DUMMY, mm(text("uhc-title")));
         obj.setDisplaySlot(DisplaySlot.SIDEBAR);
         obj.numberFormat(NumberFormat.blank());
-        line(obj, "a", 3, "<gray>Waktu: <white>" + time(elapsed));
-        line(obj, "b", 2, pvp);
-        line(obj, "c", 1, "<green>Hidup: <white>" + alive.size());
+        line(obj, "a", 4, "<gray>Waktu: <white>" + time(elapsed));
+        line(obj, "b", 3, left > 0 ? "<yellow>PvP: <white>" + time(left) : "<red><bold>PvP ON");
+        line(obj, "c", 2, "<aqua>Radius border: <white>" + Math.round(border.getSize() / 2));
+        line(obj, "d", 1, "<green>Hidup: <white>" + alive.size());
         for (Player p : Bukkit.getOnlinePlayers()) p.setScoreboard(board);
     }
 
@@ -240,7 +315,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         else if (type.matches(".*_(PICKAXE|AXE|SHOVEL|HOE)")) key = "tool-enchant";
         else return;
 
-        String[] parts = getConfig().getString(key, "").toLowerCase(Locale.ROOT).split(":");
+        String[] parts = text(key).toLowerCase(Locale.ROOT).split(":");
         NamespacedKey id = NamespacedKey.fromString(parts[0]);
         if (parts[0].isBlank() || id == null) return;
         Enchantment ench = RegistryAccess.registryAccess().getRegistry(RegistryKey.ENCHANTMENT).get(id);
@@ -258,6 +333,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
 
     @EventHandler
     public void onQuit(PlayerQuitEvent e) {
+        registered.remove(e.getPlayer().getUniqueId());
         if (running) eliminate(e.getPlayer());
     }
 
@@ -290,8 +366,12 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         return (long) (number("pvp-minutes", 10) * 60);
     }
 
+    private String text(String path) {
+        return Objects.toString(getConfig().get(path), "");
+    }
+
     private double number(String path, double fallback) {
-        try { return Double.parseDouble(getConfig().getString(path, "")); }
+        try { return Double.parseDouble(text(path)); }
         catch (NumberFormatException ex) { return fallback; }
     }
 
@@ -303,7 +383,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
 
     private static ActionButton button(String label, DialogActionCallback cb) {
         ClickCallback.Options opts = ClickCallback.Options.builder().uses(1).lifetime(Duration.ofMinutes(5)).build();
-        return ActionButton.builder(mm(label)).width(200).action(DialogAction.customClick(cb, opts)).build();
+        return ActionButton.builder(mm(label)).width(180).action(DialogAction.customClick(cb, opts)).build();
     }
 
     private static void show(Player p, DialogBase base, DialogType type) {
