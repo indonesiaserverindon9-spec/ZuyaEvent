@@ -4,8 +4,10 @@ main: id.zuya.event.ZuyaEvent
 api-version: '1.21.11'
 commands:
   zevent:
-    description: Menu event
+    description: Menu admin event
     permission: zuyaevent.admin
+  event:
+    description: Gabung event
 permissions:
   zuyaevent.admin:
     default: op
