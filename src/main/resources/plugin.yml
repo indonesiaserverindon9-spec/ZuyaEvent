@@ -1,0 +1,11 @@
+name: ZuyaEvent
+version: 1.0.0
+main: id.zuya.event.ZuyaEvent
+api-version: '1.21.11'
+commands:
+  zevent:
+    description: Menu event
+    permission: zuyaevent.admin
+permissions:
+  zuyaevent.admin:
+    default: op
