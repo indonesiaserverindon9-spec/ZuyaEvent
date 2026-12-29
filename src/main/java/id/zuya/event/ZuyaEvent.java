@@ -44,6 +44,8 @@ import java.util.concurrent.ThreadLocalRandom;
 
 public final class ZuyaEvent extends JavaPlugin implements Listener {
     private static final String BLACKLIST = "home,homes,zhome,sethome,back,spawn,warp,rtp,tpa,tpaccept,tpahere,ec,enderchest,bp,backpack,ah,trade,pay,shop,sell,kit,mv,mvtp";
+    private static final List<String> SETTINGS = List.of("uhc-title", "pvp-minutes", "apple-chance",
+        "tool-enchant", "sword-enchant", "radius", "shrink-start", "shrink-per-minute", "min-radius");
     private final Set<UUID> registered = new HashSet<>();
     private final Set<UUID> alive = new HashSet<>();
     private final Set<UUID> spectators = new HashSet<>();
@@ -76,9 +78,178 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
     @Override
     public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
         if (!(sender instanceof Player p)) return true;
-        if (cmd.getName().equals("event")) memberMenu(p);
-        else adminMenu(p);
+        if (cmd.getName().equals("event")) memberCommand(p, args);
+        else adminCommand(p, args);
         return true;
+    }
+
+    private void memberCommand(Player p, String[] args) {
+        if (args.length == 0) {
+            memberMenu(p);
+            return;
+        }
+        switch (args[0].toLowerCase(Locale.ROOT)) {
+            case "uhc" -> join(p, "uhc");
+            case "purge" -> join(p, "purge");
+            case "keluar" -> {
+                if (hasSession(p)) leave(p);
+                else msg(p, "<red>Kamu tidak sedang dalam event.");
+            }
+            default -> msg(p, "<gray>/event [uhc|purge|keluar]");
+        }
+    }
+
+    private void adminCommand(Player p, String[] args) {
+        if (!admin(p)) return;
+        if (args.length == 0) {
+            adminMenu(p);
+            return;
+        }
+        String first = args[0].toLowerCase(Locale.ROOT);
+        String second = args.length > 1 ? args[1].toLowerCase(Locale.ROOT) : "";
+        String third = args.length > 2 ? args[2].toLowerCase(Locale.ROOT) : "";
+        switch (first) {
+            case "uhc" -> uhcCommand(p, second, args);
+            case "purge" -> {
+                switch (second) {
+                    case "" -> purgeMenu(p);
+                    case "open", "close" -> setOpen(p, "purge", second.equals("open"));
+                    case "setarena" -> setArena(p, "purge", "The Purge");
+                    default -> msg(p, "<gray>/zevent purge [open|close|setarena]");
+                }
+            }
+            case "allow" -> {
+                if (List.of("hit", "break", "place", "use").contains(second)
+                        && (third.equals("on") || third.equals("off"))) {
+                    set("allow-" + second, third.equals("on"));
+                    msg(p, "<green>Proteksi: allow " + second + " = " + third);
+                } else msg(p, "<gray>/zevent allow [hit|break|place|use] [on|off]");
+            }
+            case "blacklist" -> blacklistCommand(p, second, third);
+            case "pulangkan" -> {
+                sendAllHome();
+                msg(p, "<green>Semua peserta online dipulangkan.");
+            }
+            default -> msg(p, "<gray>/zevent [uhc|purge|allow|blacklist|pulangkan]");
+        }
+    }
+
+    private void uhcCommand(Player p, String action, String[] args) {
+        switch (action) {
+            case "" -> uhcMenu(p);
+            case "start" -> {
+                if (running) msg(p, "<red>Event sudah berjalan.");
+                else start(p);
+            }
+            case "stop" -> {
+                if (!running) msg(p, "<red>Event belum berjalan.");
+                else {
+                    stop();
+                    msg(p, "<green>Speed UHC dihentikan.");
+                }
+            }
+            case "open", "close" -> setOpen(p, "uhc", action.equals("open"));
+            case "setarena" -> setArena(p, "uhc", "Speed UHC");
+            case "mode" -> {
+                String mode = args.length > 2 ? args[2].toLowerCase(Locale.ROOT) : "";
+                if (mode.equals("sebar") || mode.equals("titik")) {
+                    set("spread", mode.equals("sebar"));
+                    msg(p, "<green>Mode mulai: " + mode);
+                } else msg(p, "<gray>/zevent uhc mode [sebar|titik]");
+            }
+            case "set" -> {
+                String key = args.length > 2 ? args[2].toLowerCase(Locale.ROOT) : "";
+                if (args.length < 4 || !SETTINGS.contains(key)) {
+                    msg(p, "<gray>/zevent uhc set [" + String.join("|", SETTINGS) + "] [nilai]");
+                    return;
+                }
+                String value = String.join(" ", Arrays.copyOfRange(args, 3, args.length)).trim();
+                boolean textKey = key.equals("uhc-title") || key.endsWith("-enchant");
+                if (!textKey && !value.matches("\\d+(\\.\\d+)?")) {
+                    msg(p, "<red>Nilai harus angka.");
+                    return;
+                }
+                set(key, value);
+                msg(p, "<green>" + key + " disimpan.");
+            }
+            default -> msg(p, "<gray>/zevent uhc [start|stop|open|close|setarena|mode|set]");
+        }
+    }
+
+    private void blacklistCommand(Player p, String action, String name) {
+        List<String> list = new ArrayList<>();
+        for (String s : getConfig().getString("blacklist", BLACKLIST).split(",")) {
+            if (!s.isBlank()) list.add(s.trim());
+        }
+        if (action.equals("list")) {
+            p.sendMessage(Component.text("Blacklist: " + String.join(", ", list)));
+            return;
+        }
+        if (name.startsWith("/")) name = name.substring(1);
+        if (name.isBlank() || !(action.equals("add") || action.equals("remove"))) {
+            msg(p, "<gray>/zevent blacklist [list|add|remove] [command]");
+            return;
+        }
+        list.remove(name);
+        if (action.equals("add")) list.add(name);
+        set("blacklist", String.join(",", list));
+        msg(p, "<green>Blacklist diperbarui.");
+    }
+
+    @Override
+    public List<String> onTabComplete(CommandSender sender, Command cmd, String alias, String[] args) {
+        List<String> options = List.of();
+        if (cmd.getName().equals("event")) {
+            if (args.length == 1) options = List.of("uhc", "purge", "keluar");
+        } else if (sender.hasPermission("zuyaevent.admin")) {
+            String first = args.length > 1 ? args[0].toLowerCase(Locale.ROOT) : "";
+            String second = args.length > 2 ? args[1].toLowerCase(Locale.ROOT) : "";
+            if (args.length == 1) {
+                options = List.of("uhc", "purge", "allow", "blacklist", "pulangkan");
+            } else if (args.length == 2) {
+                options = switch (first) {
+                    case "uhc" -> List.of("start", "stop", "open", "close", "setarena", "mode", "set");
+                    case "purge" -> List.of("open", "close", "setarena");
+                    case "allow" -> List.of("hit", "break", "place", "use");
+                    case "blacklist" -> List.of("list", "add", "remove");
+                    default -> List.of();
+                };
+            } else if (args.length == 3) {
+                if (first.equals("uhc") && second.equals("mode")) options = List.of("sebar", "titik");
+                else if (first.equals("uhc") && second.equals("set")) options = SETTINGS;
+                else if (first.equals("allow")) options = List.of("on", "off");
+            }
+        }
+        String typed = args[args.length - 1].toLowerCase(Locale.ROOT);
+        return options.stream().filter(o -> o.startsWith(typed)).toList();
+    }
+
+    // ---------- Aksi bersama (menu dan command) ----------
+
+    private void leave(Player p) {
+        registered.remove(p.getUniqueId());
+        eliminate(p);
+        restore(p);
+    }
+
+    private void sendAllHome() {
+        stop();
+        registered.clear();
+        for (Player other : Bukkit.getOnlinePlayers()) restore(other);
+    }
+
+    private void setOpen(Player p, String type, boolean open) {
+        set("open-" + type, open);
+        msg(p, "<green>Pendaftaran " + type + ": " + (open ? "ON" : "OFF"));
+    }
+
+    private void setArena(Player p, String type, String name) {
+        if (mainWorld(p.getWorld())) {
+            msg(p, "<red>Arena tidak boleh di world utama.");
+        } else {
+            set("arena-" + type, p.getLocation());
+            msg(p, "<green>Arena " + name + " disimpan.");
+        }
     }
 
     // ---------- Menu ----------
@@ -88,53 +259,68 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         buttons.add(button(on("open-uhc") ? "<green>⚔ Speed UHC (Gabung)" : "<gray>🔒 Speed UHC (Tutup)", (v, a) -> join(p, "uhc")));
         buttons.add(button(on("open-purge") ? "<red>☠ The Purge (Gabung)" : "<gray>🔒 The Purge (Tutup)", (v, a) -> join(p, "purge")));
         if (hasSession(p)) {
-            buttons.add(button("<yellow>⏏ Keluar event", (v, a) -> {
-                registered.remove(p.getUniqueId());
-                eliminate(p);
-                restore(p);
-            }));
+            buttons.add(button("<yellow>⏏ Keluar event", (v, a) -> leave(p)));
         }
         menu(p, "<gradient:#00e5ff:#b388ff><bold>EVENT ZUYA", buttons, 1);
     }
 
     private void adminMenu(Player p) {
         if (!admin(p)) return;
-        boolean spread = getConfig().getBoolean("spread", true);
         menu(p, "<gradient:#00e5ff:#b388ff><bold>ADMIN EVENT", List.of(
-            button(running ? "<red>■ Stop Speed UHC" : "<green>▶ Mulai Speed UHC", (v, a) -> {
-                if (running) stop(); else start(p);
-            }),
-            button("<yellow>⚙ Pengaturan UHC", (v, a) -> settings(p)),
-            button(spread ? "<green>⇄ Mode: Sebar" : "<aqua>◎ Mode: Satu titik", (v, a) -> {
-                set("spread", !spread);
-                adminMenu(p);
-            }),
-            button("<light_purple>🛡 Proteksi & command", (v, a) -> protectionMenu(p)),
-            toggle(p, "open-uhc", "Speed UHC", () -> adminMenu(p)),
-            arenaButton(p, "uhc", "Speed UHC"),
-            toggle(p, "open-purge", "The Purge", () -> adminMenu(p)),
-            arenaButton(p, "purge", "The Purge"),
+            button("<green>⚔ Speed UHC", (v, a) -> uhcMenu(p)),
+            button("<red>☠ The Purge", (v, a) -> purgeMenu(p)),
             button("<yellow>⏏ Pulangkan semua", (v, a) -> {
-                stop();
-                registered.clear();
-                for (Player other : Bukkit.getOnlinePlayers()) restore(other);
+                if (!admin(p)) return;
+                sendAllHome();
                 adminMenu(p);
             })
-        ), 2);
+        ), 1);
     }
 
-    private void protectionMenu(Player p) {
-        menu(p, "<light_purple><bold>PROTEKSI ARENA", List.of(
-            toggle(p, "allow-hit", "Pukul player", () -> protectionMenu(p)),
-            toggle(p, "allow-break", "Hancurkan block", () -> protectionMenu(p)),
-            toggle(p, "allow-place", "Taruh block", () -> protectionMenu(p)),
-            toggle(p, "allow-use", "Pakai block", () -> protectionMenu(p)),
-            button("<red>⌨ Blacklist command", (v, a) -> blacklistMenu(p)),
+    private void uhcMenu(Player p) {
+        if (!admin(p)) return;
+        boolean spread = getConfig().getBoolean("spread", true);
+        menu(p, "<green><bold>SPEED UHC", List.of(
+            button(running ? "<red>■ Stop event" : "<green>▶ Mulai event", (v, a) -> {
+                if (!admin(p)) return;
+                if (running) stop(); else start(p);
+            }),
+            toggle(p, "open-uhc", "Pendaftaran", () -> uhcMenu(p)),
+            button("<yellow>⚙ Pengaturan & border", (v, a) -> settings(p)),
+            button(spread ? "<green>⇄ Mode: Sebar" : "<aqua>◎ Mode: Satu titik", (v, a) -> {
+                if (!admin(p)) return;
+                set("spread", !spread);
+                uhcMenu(p);
+            }),
+            arenaButton(p, "uhc", "Speed UHC", () -> uhcMenu(p)),
+            button("<light_purple>🛡 Proteksi & command", (v, a) -> protectionMenu(p, () -> uhcMenu(p))),
             button("<gray>← Kembali", (v, a) -> adminMenu(p))
         ), 2);
     }
 
-    private void blacklistMenu(Player p) {
+    private void purgeMenu(Player p) {
+        if (!admin(p)) return;
+        menu(p, "<red><bold>THE PURGE", List.of(
+            toggle(p, "open-purge", "Pendaftaran", () -> purgeMenu(p)),
+            arenaButton(p, "purge", "The Purge", () -> purgeMenu(p)),
+            button("<light_purple>🛡 Proteksi & command", (v, a) -> protectionMenu(p, () -> purgeMenu(p))),
+            button("<gray>← Kembali", (v, a) -> adminMenu(p))
+        ), 2);
+    }
+
+    private void protectionMenu(Player p, Runnable back) {
+        if (!admin(p)) return;
+        menu(p, "<light_purple><bold>PROTEKSI ARENA", List.of(
+            toggle(p, "allow-hit", "Pukul player", () -> protectionMenu(p, back)),
+            toggle(p, "allow-break", "Hancurkan block", () -> protectionMenu(p, back)),
+            toggle(p, "allow-place", "Taruh block", () -> protectionMenu(p, back)),
+            toggle(p, "allow-use", "Pakai block", () -> protectionMenu(p, back)),
+            button("<red>⌨ Blacklist command", (v, a) -> blacklistMenu(p, back)),
+            button("<gray>← Kembali", (v, a) -> back.run())
+        ), 2);
+    }
+
+    private void blacklistMenu(Player p, Runnable back) {
         DialogBase base = DialogBase.builder(mm("<red><bold>Blacklist Command"))
             .inputs(List.of(DialogInput.text("list", mm("Tanpa /, pisahkan dengan koma"))
                 .initial(getConfig().getString("blacklist", BLACKLIST)).maxLength(1000).build()))
@@ -143,9 +329,9 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
             button("<green>Simpan", (v, a) -> {
                 String value = v.getText("list");
                 if (value != null && admin(p)) set("blacklist", value.toLowerCase(Locale.ROOT));
-                protectionMenu(p);
+                protectionMenu(p, back);
             }),
-            button("<gray>Batal", (v, a) -> protectionMenu(p))));
+            button("<gray>Batal", (v, a) -> protectionMenu(p, back))));
     }
 
     private ActionButton toggle(Player p, String key, String name, Runnable back) {
@@ -156,16 +342,11 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         });
     }
 
-    private ActionButton arenaButton(Player p, String type, String name) {
+    private ActionButton arenaButton(Player p, String type, String name, Runnable back) {
         return button("<aqua>⌖ Set arena " + name, (v, a) -> {
             if (!admin(p)) return;
-            if (mainWorld(p.getWorld())) {
-                msg(p, "<red>Arena tidak boleh di world utama.");
-            } else {
-                set("arena-" + type, p.getLocation());
-                msg(p, "<green>Arena " + name + " disimpan.");
-            }
-            adminMenu(p);
+            setArena(p, type, name);
+            back.run();
         });
     }
 
@@ -189,9 +370,9 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
                         String value = v.getText(f[0].replace('-', '_'));
                         if (value != null && !value.isBlank()) set(f[0], value.trim());
                     }
-                    adminMenu(p);
+                    uhcMenu(p);
                 }),
-                button("<gray>Batal", (v, a) -> adminMenu(p))));
+                button("<gray>Batal", (v, a) -> uhcMenu(p))));
     }
 
     // ---------- Inventory disimpan dan dikembalikan ----------
