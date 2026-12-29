@@ -647,15 +647,22 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
     @EventHandler
     public void onCommandUse(PlayerCommandPreprocessEvent e) {
         Player p = e.getPlayer();
-        if (p.hasPermission("zuyaevent.admin") || !(hasSession(p) || eventWorld(p.getWorld()))) return;
+        boolean deadSpectator = spectators.contains(p.getUniqueId()) && !p.isDead();
+        if (!deadSpectator && (p.hasPermission("zuyaevent.admin")
+                || !(hasSession(p) || eventWorld(p.getWorld())))) return;
         String cmd = e.getMessage().substring(1).split(" ")[0].toLowerCase(Locale.ROOT);
         cmd = cmd.substring(cmd.indexOf(':') + 1);
         for (String blocked : getConfig().getString("blacklist", BLACKLIST).split(",")) {
-            if (blocked.trim().equals(cmd)) {
+            if (!blocked.trim().equals(cmd)) continue;
+            if (deadSpectator) {
+                // Sudah mati: pulangkan barang dulu, baru command dijalankan
+                restore(p);
+                if (hasSession(p)) e.setCancelled(true);
+            } else {
                 e.setCancelled(true);
                 msg(p, "<red>Command ini diblokir di arena.");
-                return;
             }
+            return;
         }
     }
 
