@@ -124,11 +124,13 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
                 }
             }
             case "allow" -> {
-                if (List.of("hit", "break", "place", "use").contains(second)
-                        && (third.equals("on") || third.equals("off"))) {
-                    set("allow-" + second, third.equals("on"));
-                    msg(p, "<green>Proteksi: allow " + second + " = " + third);
-                } else msg(p, "<gray>/zevent allow [hit|break|place|use] [on|off]");
+                String value = args.length > 3 ? args[3].toLowerCase(Locale.ROOT) : "";
+                if ((second.equals("staff") || second.equals("global"))
+                        && List.of("hit", "break", "place", "use").contains(third)
+                        && (value.equals("on") || value.equals("off"))) {
+                    set((second.equals("staff") ? "staff-" : "") + "allow-" + third, value.equals("on"));
+                    msg(p, "<green>Proteksi " + second + ": allow " + third + " = " + value);
+                } else msg(p, "<gray>/zevent allow [staff|global] [hit|break|place|use] [on|off]");
             }
             case "blacklist" -> blacklistCommand(p, second, third);
             case "pulangkan" -> {
@@ -215,14 +217,16 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
                 options = switch (first) {
                     case "uhc" -> List.of("start", "stop", "open", "close", "setarena", "mode", "set");
                     case "purge" -> List.of("open", "close", "setarena");
-                    case "allow" -> List.of("hit", "break", "place", "use");
+                    case "allow" -> List.of("staff", "global");
                     case "blacklist" -> List.of("list", "add", "remove");
                     default -> List.of();
                 };
             } else if (args.length == 3) {
                 if (first.equals("uhc") && second.equals("mode")) options = List.of("sebar", "titik");
                 else if (first.equals("uhc") && second.equals("set")) options = SETTINGS;
-                else if (first.equals("allow")) options = List.of("on", "off");
+                else if (first.equals("allow")) options = List.of("hit", "break", "place", "use");
+            } else if (args.length == 4 && first.equals("allow")) {
+                options = List.of("on", "off");
             }
         }
         String typed = args[args.length - 1].toLowerCase(Locale.ROOT);
@@ -316,11 +320,21 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
     private void protectionMenu(Player p, Runnable back) {
         if (!admin(p)) return;
         menu(p, "<light_purple><bold>PROTEKSI ARENA", List.of(
-            toggle(p, "allow-hit", "Pukul player", () -> protectionMenu(p, back)),
-            toggle(p, "allow-break", "Hancurkan block", () -> protectionMenu(p, back)),
-            toggle(p, "allow-place", "Taruh block", () -> protectionMenu(p, back)),
-            toggle(p, "allow-use", "Pakai block", () -> protectionMenu(p, back)),
+            button("<gold>★ Staff", (v, a) -> groupMenu(p, "staff-", "STAFF", () -> protectionMenu(p, back))),
+            button("<aqua>☺ Global", (v, a) -> groupMenu(p, "", "GLOBAL", () -> protectionMenu(p, back))),
             button("<red>⌨ Blacklist command", (v, a) -> blacklistMenu(p, back)),
+            button("<gray>← Kembali", (v, a) -> back.run())
+        ), 2);
+    }
+
+    private void groupMenu(Player p, String prefix, String name, Runnable back) {
+        if (!admin(p)) return;
+        Runnable self = () -> groupMenu(p, prefix, name, back);
+        menu(p, "<light_purple><bold>PROTEKSI " + name, List.of(
+            toggle(p, prefix + "allow-hit", "Pukul player", self),
+            toggle(p, prefix + "allow-break", "Hancurkan block", self),
+            toggle(p, prefix + "allow-place", "Taruh block", self),
+            toggle(p, prefix + "allow-use", "Pakai block", self),
             button("<gray>← Kembali", (v, a) -> back.run())
         ), 2);
     }
@@ -615,9 +629,11 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         return running && alive.contains(p.getUniqueId());
     }
 
-    // Proteksi berlaku untuk peserta di arena yang belum bertanding (dan The Purge)
+    // Proteksi berlaku untuk peserta dan siapa pun di world arena, kecuali yang sedang bertanding
     private boolean locked(Player p, String key) {
-        return hasSession(p) && !inEvent(p) && !on(key);
+        if (inEvent(p) || !(hasSession(p) || eventWorld(p.getWorld()))) return false;
+        boolean staff = admin(p) || p.hasPermission("zuyaevent.staff");
+        return !on(staff ? "staff-" + key : key);
     }
 
     private boolean eventWorld(World w) {
@@ -637,7 +653,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
                 || attacker.equals(victim)) return;
         if (inEvent(attacker) || inEvent(victim)) {
             if (elapsed < pvpSeconds()) e.setCancelled(true);
-        } else if (locked(attacker, "allow-hit") || locked(victim, "allow-hit")) {
+        } else if (locked(attacker, "allow-hit")) {
             e.setCancelled(true);
         }
     }
@@ -942,7 +958,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         return w.getName().equals(main) || w.getName().equals(main + "_nether") || w.getName().equals(main + "_the_end");
     }
 
-    private boolean on(String key) { return getConfig().getBoolean(key, false); }
+    private boolean on(String key) { return getConfig().getBoolean(key, key.startsWith("staff-")); }
 
     private void set(String key, Object value) {
         getConfig().set(key, value);
