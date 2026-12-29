@@ -4,3 +4,13 @@ apple-chance: 8.0
 tool-enchant: "efficiency:5"
 sword-enchant: "sharpness:5"
 radius: 500
+shrink-start: 5
+shrink-per-minute: 40
+min-radius: 50
+spread: true
+open-uhc: false
+open-purge: false
+allow-hit: false
+allow-break: false
+allow-place: false
+allow-use: false
