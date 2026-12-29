@@ -13,12 +13,15 @@ import io.papermc.paper.scoreboard.numbers.NumberFormat;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickCallback;
 import net.kyori.adventure.text.minimessage.MiniMessage;
+import net.kyori.adventure.title.Title;
 import org.bukkit.*;
 import org.bukkit.attribute.Attribute;
+import org.bukkit.block.Block;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.enchantments.Enchantment;
+import org.bukkit.entity.Firework;
 import org.bukkit.entity.Item;
 import org.bukkit.entity.Player;
 import org.bukkit.event.Event;
@@ -31,6 +34,7 @@ import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.event.inventory.PrepareItemCraftEvent;
 import org.bukkit.event.player.*;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.FireworkMeta;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.scheduler.BukkitTask;
@@ -46,6 +50,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
     private static final String BLACKLIST = "home,homes,zhome,sethome,back,spawn,warp,rtp,tpa,tpaccept,tpahere,ec,enderchest,bp,backpack,ah,trade,pay,shop,sell,kit,mv,mvtp";
     private static final List<String> SETTINGS = List.of("uhc-title", "pvp-minutes", "apple-chance",
         "tool-enchant", "sword-enchant", "radius", "shrink-start", "shrink-per-minute", "min-radius");
+    private final Set<UUID> veinMining = new HashSet<>();
     private final Set<UUID> registered = new HashSet<>();
     private final Set<UUID> alive = new HashSet<>();
     private final Set<UUID> spectators = new HashSet<>();
@@ -525,7 +530,10 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         }
         registered.clear();
         set("open-uhc", false);
-        Bukkit.broadcast(mm("<gold><bold>Speed UHC dimulai! <gray>Cari resource dulu."));
+        announce(world, mm("<gold><bold>Speed UHC dimulai! <gray>Cari resource dulu."));
+        for (Player p : players) {
+            title(p, "<gold><bold>SPEED UHC", "<gray>Cari resource dulu!", Sound.UI_TOAST_CHALLENGE_COMPLETE);
+        }
     }
 
     private void stop() {
@@ -549,12 +557,17 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         if (!running) return;
         elapsed++;
         long left = pvpSeconds() - elapsed;
-        if (left == 0) Bukkit.broadcast(mm("<red><bold>PVP ON!"));
+        if (left == 0) pvpAlert();
+        if (left > 0 && left <= 5) {
+            for (Player p : world.getPlayers()) {
+                title(p, "<yellow><bold>" + left, "<gray>PvP segera aktif", Sound.BLOCK_NOTE_BLOCK_PLING);
+            }
+        }
 
         WorldBorder border = world.getWorldBorder();
         long shrinkAt = (long) (number("shrink-start", 10) * 60);
         double min = Math.max(10, number("min-radius", 50)) * 2;
-        if (elapsed == shrinkAt) Bukkit.broadcast(mm("<red>Border mulai menyusut!"));
+        if (elapsed == shrinkAt) announce(world, mm("<red>Border mulai menyusut!"));
         if (elapsed > shrinkAt && border.getSize() > min) {
             double step = Math.max(0, number("shrink-per-minute", 40)) * 2 / 60.0;
             border.setSize(Math.max(min, border.getSize() - step));
@@ -571,6 +584,19 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         for (Player p : world.getPlayers()) p.setScoreboard(board);
     }
 
+    // Pesan hanya untuk pemain di world arena
+    private static void announce(World w, Component message) {
+        for (Player p : w.getPlayers()) p.sendMessage(message);
+    }
+
+    private void pvpAlert() {
+        Title title = Title.title(mm("<red><bold>PVP AKTIF!!!"), Component.empty());
+        for (Player p : world.getPlayers()) {
+            p.showTitle(title);
+            p.playSound(p.getLocation(), Sound.ENTITY_ENDER_DRAGON_GROWL, 1f, 1f);
+        }
+    }
+
     private void line(Objective obj, String id, int order, String text) {
         Score score = obj.getScore(id);
         score.setScore(order);
@@ -580,7 +606,8 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
     private void eliminate(Player p) {
         if (!alive.remove(p.getUniqueId()) || !running || total < 2 || alive.size() > 1) return;
         String winner = alive.isEmpty() ? "-" : Bukkit.getOfflinePlayer(alive.iterator().next()).getName();
-        Bukkit.broadcast(mm("<gold><bold>Pemenang Speed UHC: <white>" + winner));
+        announce(world, mm("<gold><bold>Pemenang Speed UHC: <white>" + winner));
+        if (!alive.isEmpty()) celebrate(Bukkit.getPlayer(alive.iterator().next()));
         endTask = getServer().getScheduler().runTaskLater(this, this::stop, 100L);
     }
 
@@ -699,8 +726,27 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
 
     @EventHandler
     public void onDeath(PlayerDeathEvent e) {
-        if (inEvent(e.getEntity())) spectators.add(e.getEntity().getUniqueId());
+        World w = e.getEntity().getWorld();
+        Component death = e.deathMessage();
+        if (death != null && eventWorld(w)) {
+            e.deathMessage(null);
+            announce(w, death);
+        }
+        if (inEvent(e.getEntity())) {
+            spectators.add(e.getEntity().getUniqueId());
+            w.strikeLightningEffect(e.getEntity().getLocation());
+        }
         eliminate(e.getEntity());
+    }
+
+    @EventHandler
+    public void onAdvancement(org.bukkit.event.player.PlayerAdvancementDoneEvent e) {
+        World w = e.getPlayer().getWorld();
+        Component message = e.message();
+        if (message != null && eventWorld(w)) {
+            e.message(null);
+            announce(w, message);
+        }
     }
 
     @EventHandler(priority = org.bukkit.event.EventPriority.HIGHEST)
@@ -798,6 +844,93 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         ItemStack copy = result.clone();
         copy.addUnsafeEnchantment(ench, Math.max(1, level));
         e.getInventory().setResult(copy);
+    }
+
+    // ---------- Vein miner ----------
+
+    @EventHandler(ignoreCancelled = true, priority = org.bukkit.event.EventPriority.MONITOR)
+    public void onVein(BlockBreakEvent e) {
+        Player p = e.getPlayer();
+        if (!inEvent(p) || veinMining.contains(p.getUniqueId())) return;
+        Block first = e.getBlock();
+        Object ore = oreGroup(first.getType());
+        if (ore == null || first.getDrops(p.getInventory().getItemInMainHand()).isEmpty()) return;
+
+        // Cari ore sejenis yang menempel (termasuk diagonal), maksimal 64 blok
+        Set<Block> found = new LinkedHashSet<>();
+        Deque<Block> queue = new ArrayDeque<>();
+        found.add(first);
+        queue.add(first);
+        while (!queue.isEmpty() && found.size() < 64) {
+            Block current = queue.poll();
+            for (int x = -1; x <= 1; x++) {
+                for (int y = -1; y <= 1; y++) {
+                    for (int z = -1; z <= 1; z++) {
+                        Block next = current.getRelative(x, y, z);
+                        if (found.size() < 64 && ore.equals(oreGroup(next.getType())) && found.add(next)) {
+                            queue.add(next);
+                        }
+                    }
+                }
+            }
+        }
+        found.remove(first);
+        getServer().getScheduler().runTask(this, () -> mineVein(p, found, ore));
+    }
+
+    private void mineVein(Player p, Set<Block> blocks, Object ore) {
+        veinMining.add(p.getUniqueId());
+        try {
+            for (Block b : blocks) {
+                if (!p.isOnline() || p.isDead() || !inEvent(p)) break;
+                if (!ore.equals(oreGroup(b.getType()))) continue;
+                if (b.getDrops(p.getInventory().getItemInMainHand()).isEmpty()) break;
+                b.getWorld().spawnParticle(Particle.HAPPY_VILLAGER, b.getLocation().add(0.5, 0.5, 0.5), 8, 0.3, 0.3, 0.3);
+                p.breakBlock(b);
+            }
+        } finally {
+            veinMining.remove(p.getUniqueId());
+        }
+    }
+
+    private static Object oreGroup(Material m) {
+        for (Tag<Material> tag : List.of(Tag.COAL_ORES, Tag.IRON_ORES, Tag.COPPER_ORES, Tag.GOLD_ORES,
+                Tag.REDSTONE_ORES, Tag.LAPIS_ORES, Tag.DIAMOND_ORES, Tag.EMERALD_ORES)) {
+            if (tag.isTagged(m)) return tag;
+        }
+        return m == Material.NETHER_QUARTZ_ORE || m == Material.ANCIENT_DEBRIS ? m : null;
+    }
+
+    // ---------- Animasi ----------
+
+    private static void title(Player p, String main, String sub, Sound sound) {
+        p.showTitle(Title.title(mm(main), mm(sub)));
+        p.playSound(p.getLocation(), sound, 1f, 1f);
+    }
+
+    private void celebrate(Player winner) {
+        if (winner == null) return;
+        title(winner, "<gold><bold>JUARA!", "<yellow>Kamu pemenang Speed UHC", Sound.UI_TOAST_CHALLENGE_COMPLETE);
+        for (long delay = 0; delay < 80; delay += 20) {
+            getServer().getScheduler().runTaskLater(this, () -> {
+                if (!running || !winner.isOnline() || !winner.getWorld().equals(world)) return;
+                world.spawn(winner.getLocation(), Firework.class, fw -> {
+                    FireworkMeta meta = fw.getFireworkMeta();
+                    meta.addEffect(FireworkEffect.builder().with(FireworkEffect.Type.BALL_LARGE)
+                        .withColor(Color.AQUA, Color.PURPLE).build());
+                    meta.setPower(1);
+                    fw.setFireworkMeta(meta);
+                    fw.addScoreboardTag("zuyaevent");
+                });
+            }, delay);
+        }
+    }
+
+    @EventHandler
+    public void onFireworkDamage(EntityDamageByEntityEvent e) {
+        if (e.getDamager() instanceof Firework fw && fw.getScoreboardTags().contains("zuyaevent")) {
+            e.setCancelled(true);
+        }
     }
 
     // ---------- Bantuan ----------
