@@ -51,8 +51,16 @@ import java.util.concurrent.ThreadLocalRandom;
 public final class ZuyaEvent extends JavaPlugin implements Listener {
     private static final String BLACKLIST = "home,homes,zhome,sethome,back,spawn,warp,rtp,tpa,tpaccept,tpahere,ec,enderchest,bp,backpack,ah,trade,pay,shop,sell,kit,mv,mvtp";
     private static final List<String> SETTINGS = List.of("uhc-title", "pvp-minutes", "apple-chance",
-        "tool-enchant", "sword-enchant", "radius", "shrink-start", "shrink-per-minute", "min-radius");
+        "tool-enchant", "sword-enchant", "border-size", "border-damage", "border-warning", "purge-title", "shrink-start", "shrink-per-minute", "min-radius",
+        "airdrop-minutes", "deathmatch-minutes");
     private boolean finished;
+    private BukkitTask countdown;
+    private boolean shrinking;
+    private int oldWarning;
+    private double oldDamage, oldBuffer;
+    private final List<Block> lootChests = new ArrayList<>();
+    private static final List<String> TIERS = List.of("common", "rare", "epic", "admin");
+    private final Map<UUID, Integer> kills = new HashMap<>();
     private static final Map<String, PotionEffectType> EFFECTS = new LinkedHashMap<>();
     static {
         EFFECTS.put("speed", PotionEffectType.SPEED);
@@ -87,6 +95,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         sessions = YamlConfiguration.loadConfiguration(sessionFile);
         getServer().getPluginManager().registerEvents(this, this);
         getServer().getScheduler().runTaskTimer(this, this::tick, 20L, 20L);
+        getServer().getScheduler().runTask(this, this::applyLobby);
     }
 
     @Override
@@ -148,12 +157,14 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
                 } else msg(p, "<gray>/zevent allow [staff|global] [hit|break|place|use] [on|off]");
             }
             case "blacklist" -> blacklistCommand(p, second, third);
+            case "loot" -> lootCommand(p, args);
+            case "tunggu" -> lobbyCommand(p, args);
             case "menang", "bunuh", "heal", "invsee", "effect" -> playerCommand(p, first, args);
             case "pulangkan" -> {
                 sendAllHome();
                 msg(p, "<green>Semua peserta online dipulangkan.");
             }
-            default -> msg(p, "<gray>/zevent [uhc|purge|allow|blacklist|pulangkan|menang|bunuh|heal|invsee|effect]");
+            default -> msg(p, "<gray>/zevent [uhc|purge|allow|blacklist|pulangkan|menang|bunuh|heal|invsee|effect|loot]");
         }
     }
 
@@ -165,7 +176,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
                 else start(p);
             }
             case "stop" -> {
-                if (!running) msg(p, "<red>Event belum berjalan.");
+                if (!running && countdown == null) msg(p, "<red>Event belum berjalan.");
                 else {
                     stop();
                     msg(p, "<green>Speed UHC dihentikan.");
@@ -173,7 +184,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
             }
             case "open", "close" -> setOpen(p, "uhc", action.equals("open"));
             case "setevent" -> setArena(p, "uhc", "Speed UHC");
-            case "veinmine", "animasi" -> {
+            case "veinmine", "animasi", "timber", "masak", "kill", "kit", "head", "airdrop", "deathmatch" -> {
                 String value = args.length > 2 ? args[2].toLowerCase(Locale.ROOT) : "";
                 if (value.equals("on") || value.equals("off")) {
                     set(action, value.equals("on"));
@@ -194,7 +205,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
                     return;
                 }
                 String value = String.join(" ", Arrays.copyOfRange(args, 3, args.length)).trim();
-                boolean textKey = key.equals("uhc-title") || key.endsWith("-enchant");
+                boolean textKey = key.endsWith("-title") || key.endsWith("-enchant");
                 if (!textKey && !value.matches("\\d+(\\.\\d+)?")) {
                     msg(p, "<red>Nilai harus angka.");
                     return;
@@ -202,7 +213,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
                 set(key, value);
                 msg(p, "<green>" + key + " disimpan.");
             }
-            default -> msg(p, "<gray>/zevent uhc [start|stop|open|close|setevent|mode|set|veinmine|animasi]");
+            default -> msg(p, "<gray>/zevent uhc [start|stop|open|close|setevent|mode|set|veinmine|animasi|timber|masak|kill|kit|head|airdrop|deathmatch]");
         }
     }
 
@@ -236,26 +247,31 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
             String second = args.length > 2 ? args[1].toLowerCase(Locale.ROOT) : "";
             if (args.length == 1) {
                 options = List.of("uhc", "purge", "allow", "blacklist", "pulangkan",
-                    "menang", "bunuh", "heal", "invsee", "effect");
+                    "menang", "bunuh", "heal", "invsee", "effect", "loot", "tunggu");
             } else if (args.length == 2) {
                 options = switch (first) {
                     case "uhc" -> List.of("start", "stop", "open", "close", "setevent", "mode", "set",
-                        "veinmine", "animasi");
+                        "veinmine", "animasi", "timber", "masak", "kill",
+                        "kit", "head", "airdrop", "deathmatch");
                     case "purge" -> List.of("open", "close", "setevent");
                     case "allow" -> List.of("staff", "global");
                     case "blacklist" -> List.of("list", "add", "remove");
                     case "menang", "bunuh", "heal", "invsee", "effect" ->
                         Bukkit.getOnlinePlayers().stream().map(Player::getName).toList();
+                    case "loot" -> List.of("drop", "set", "reset", "chance", "mode");
+                    case "tunggu" -> List.of("preview", "set", "lantai", "border");
                     default -> List.of();
                 };
             } else if (args.length == 3) {
-                if (first.equals("effect")) {
+                if (first.equals("loot")) options = TIERS;
+                else if (first.equals("effect")) {
                     List<String> names = new ArrayList<>(EFFECTS.keySet());
                     names.add("clear");
                     options = names;
                 } else if (first.equals("uhc") && second.equals("mode")) options = List.of("sebar", "titik");
                 else if (first.equals("uhc") && second.equals("set")) options = SETTINGS;
-                else if (first.equals("uhc") && (second.equals("veinmine") || second.equals("animasi"))) {
+                else if (first.equals("uhc") && List.of("veinmine", "animasi", "timber", "masak", "kill", "kit", "head", "airdrop", "deathmatch")
+                    .contains(second)) {
                     options = List.of("on", "off");
                 }
                 else if (first.equals("allow")) options = List.of("hit", "break", "place", "use");
@@ -286,11 +302,140 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         msg(p, "<green>Pendaftaran " + type + ": " + (open ? "ON" : "OFF"));
     }
 
+    private int lobbySize() {
+        return (int) Math.max(5, Math.min(101, number("lobby-size", 15)));
+    }
+
+    private void applyLobby() {
+        Location spot = getConfig().getLocation("arena-uhc");
+        if (running || !on("lobby-border") || spot == null || !spot.isWorldLoaded()) return;
+        WorldBorder border = spot.getWorld().getWorldBorder();
+        border.setCenter(spot);
+        border.setSize(lobbySize());
+        border.setWarningDistance(0);
+    }
+
+    private void saveLobby(Location at) {
+        Location spot = new Location(at.getWorld(), at.getBlockX() + 0.5, at.getBlockY(), at.getBlockZ() + 0.5,
+            at.getYaw(), 0);
+        set("arena-uhc", spot);
+        if (on("lobby-floor")) {
+            int half = lobbySize() / 2;
+            for (int x = -half; x <= half; x++) {
+                for (int z = -half; z <= half; z++) {
+                    spot.getWorld().getBlockAt(spot.getBlockX() + x, spot.getBlockY() - 1, spot.getBlockZ() + z)
+                        .setType(Material.BEDROCK);
+                }
+            }
+        }
+        applyLobby();
+    }
+
+    private void preview(Player p, int size) {
+        WorldBorder border = Bukkit.createWorldBorder();
+        border.setCenter(p.getLocation().getBlockX() + 0.5, p.getLocation().getBlockZ() + 0.5);
+        border.setSize(Math.max(5, Math.min(101, size)));
+        border.setWarningDistance(0);
+        p.setWorldBorder(border);
+        getServer().getScheduler().runTaskLater(this, () -> {
+            if (p.isOnline() && p.getWorldBorder() == border) p.setWorldBorder(null);
+        }, 300L);
+    }
+
+    private void waitingBoard(String type, String fallback) {
+        Location spot = getConfig().getLocation("arena-" + type);
+        if (spot == null || !spot.isWorldLoaded() || spot.getWorld().getPlayers().isEmpty()) return;
+        String name = text(type + "-title");
+        Scoreboard board = Bukkit.getScoreboardManager().getNewScoreboard();
+        Objective obj = board.registerNewObjective(type, Criteria.DUMMY, mm(name.isBlank() ? fallback : name));
+        obj.setDisplaySlot(DisplaySlot.SIDEBAR);
+        obj.numberFormat(NumberFormat.blank());
+        line(obj, "a", 2, "<gray>Menunggu event dimulai");
+        line(obj, "b", 1, "<green>Pemain: <white>" + spot.getWorld().getPlayers().size());
+        for (Player p : spot.getWorld().getPlayers()) p.setScoreboard(board);
+    }
+
+    @EventHandler
+    public void onLeaveEventWorld(org.bukkit.event.player.PlayerChangedWorldEvent e) {
+        if (eventWorld(e.getFrom()) && !eventWorld(e.getPlayer().getWorld())) {
+            e.getPlayer().setScoreboard(Bukkit.getScoreboardManager().getMainScoreboard());
+        }
+    }
+
+    private void lobbyCommand(Player p, String[] args) {
+        String action = args.length > 1 ? args[1].toLowerCase(Locale.ROOT) : "";
+        String value = args.length > 2 ? args[2].toLowerCase(Locale.ROOT) : "";
+        try {
+            switch (action) {
+                case "" -> lobbyMenu(p);
+                case "preview" -> preview(p, value.isEmpty() ? lobbySize() : Integer.parseInt(value));
+                case "set" -> {
+                    Location at = p.getLocation();
+                    if (args.length >= 6) {
+                        at = new Location(p.getWorld(), Integer.parseInt(args[3]), Integer.parseInt(args[4]),
+                            Integer.parseInt(args[5]));
+                    }
+                    if (mainWorld(at.getWorld())) {
+                        msg(p, "<red>Titik tunggu tidak boleh di world utama.");
+                        return;
+                    }
+                    if (running || countdown != null) {
+                        msg(p, "<red>Stop event dulu.");
+                        return;
+                    }
+                    if (!value.isEmpty()) set("lobby-size", Integer.parseInt(value));
+                    saveLobby(at);
+                    msg(p, "<green>Titik tunggu disimpan.");
+                }
+                case "lantai", "border" -> {
+                    if (!value.equals("on") && !value.equals("off")) {
+                        msg(p, "<gray>/zevent tunggu " + action + " [on|off]");
+                        return;
+                    }
+                    set(action.equals("lantai") ? "lobby-floor" : "lobby-border", value.equals("on"));
+                    applyLobby();
+                    msg(p, "<green>" + action + ": " + value);
+                }
+                default -> msg(p, "<gray>/zevent tunggu [preview|set|lantai|border]");
+            }
+        } catch (NumberFormatException ex) {
+            msg(p, "<red>Angka tidak valid.");
+        }
+    }
+
+    private void lobbyMenu(Player p) {
+        if (!admin(p)) return;
+        List<ActionButton> buttons = new ArrayList<>();
+        for (int step : new int[] {-2, 2}) {
+            buttons.add(button("Ukuran " + lobbySize() + " (" + (step > 0 ? "+" : "") + step + ")", (v, a) -> {
+                if (!admin(p)) return;
+                set("lobby-size", Math.max(5, Math.min(101, lobbySize() + step)));
+                applyLobby();
+                lobbyMenu(p);
+            }));
+        }
+        buttons.add(button("<aqua>👁 Pratinjau 15 detik", (v, a) -> {
+            if (admin(p)) preview(p, lobbySize());
+        }));
+        buttons.add(button("<green>⌖ Simpan di sini", (v, a) -> {
+            lobbyCommand(p, new String[] {"tunggu", "set"});
+            lobbyMenu(p);
+        }));
+        buttons.add(toggle(p, "lobby-floor", "Lantai bedrock", () -> lobbyMenu(p)));
+        buttons.add(toggle(p, "lobby-border", "Border tunggu", () -> {
+            applyLobby();
+            lobbyMenu(p);
+        }));
+        buttons.add(button("<gray>← Kembali", (v, a) -> uhcMenu(p)));
+        menu(p, "<aqua><bold>TITIK TUNGGU", buttons, 2);
+    }
+
     private void setArena(Player p, String type, String name) {
         if (mainWorld(p.getWorld())) {
             msg(p, "<red>Lokasi event tidak boleh di world utama.");
         } else {
-            set("arena-" + type, p.getLocation());
+            if (type.equals("uhc") && !running && countdown == null) saveLobby(p.getLocation());
+            else set("arena-" + type, p.getLocation());
             msg(p, "<green>Lokasi event " + name + " disimpan.");
         }
     }
@@ -326,13 +471,14 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         if (!admin(p)) return;
         boolean spread = getConfig().getBoolean("spread", true);
         menu(p, "<green><bold>SPEED UHC", List.of(
-            button(running ? "<red>■ Stop event" : "<green>▶ Mulai event", (v, a) -> {
+            button(running || countdown != null ? "<red>■ Stop event" : "<green>▶ Mulai event", (v, a) -> {
                 if (!admin(p)) return;
-                if (running) stop(); else start(p);
+                if (running || countdown != null) stop(); else start(p);
             }),
             toggle(p, "open-uhc", "Pendaftaran", () -> uhcMenu(p)),
-            toggle(p, "veinmine", "Veinmine", () -> uhcMenu(p)),
-            toggle(p, "animasi", "Animasi", () -> uhcMenu(p)),
+            button("<yellow>✦ Fitur ON/OFF", (v, a) -> featureMenu(p)),
+            button("<gold>🎁 Lootdrop", (v, a) -> lootMenu(p)),
+            button("<aqua>⌂ Titik tunggu", (v, a) -> lobbyMenu(p)),
             button("<gold>★ Set pemenang", (v, a) -> {
                 if (!admin(p)) return;
                 List<Player> list = new ArrayList<>(Bukkit.getOnlinePlayers());
@@ -349,6 +495,22 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
             arenaButton(p, "uhc", "Speed UHC", () -> uhcMenu(p)),
             button("<light_purple>🛡 Proteksi & command", (v, a) -> protectionMenu(p, () -> uhcMenu(p))),
             button("<gray>← Kembali", (v, a) -> adminMenu(p))
+        ), 2);
+    }
+
+    private void featureMenu(Player p) {
+        if (!admin(p)) return;
+        Runnable self = () -> featureMenu(p);
+        menu(p, "<yellow><bold>FITUR SPEED UHC", List.of(
+            toggle(p, "veinmine", "Veinmine", self),
+            toggle(p, "timber", "Timber", self),
+            toggle(p, "masak", "Auto masak", self),
+            toggle(p, "kit", "Kit awal", self),
+            toggle(p, "head", "Golden Head", self),
+            toggle(p, "kill", "Hitung kill", self),
+            toggle(p, "deathmatch", "Deathmatch", self),
+            toggle(p, "animasi", "Animasi", self),
+            button("<gray>← Kembali", (v, a) -> uhcMenu(p))
         ), 2);
     }
 
@@ -418,9 +580,14 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         String[][] fields = {
             {"uhc-title", "Judul scoreboard"}, {"pvp-minutes", "PvP on (menit)"},
             {"apple-chance", "Peluang apel (0-100)"}, {"tool-enchant", "Enchant tools (nama:level)"},
-            {"sword-enchant", "Enchant sword (nama:level)"}, {"radius", "Radius awal border"},
+            {"sword-enchant", "Enchant sword (nama:level)"}, {"border-size", "Lebar border saat mulai (kosong = 500)"},
+            {"border-damage", "Damage luar border (kosong = 1)"},
+            {"border-warning", "Jarak merah border (kosong = 10)"},
+            {"purge-title", "Judul scoreboard The Purge"},
             {"shrink-start", "Border mulai menyusut (menit ke)"},
-            {"shrink-per-minute", "Susut radius per menit (blok)"}, {"min-radius", "Radius paling kecil"}};
+            {"shrink-per-minute", "Susut radius per menit (blok)"}, {"min-radius", "Radius paling kecil"},
+            {"airdrop-minutes", "Lootdrop tiap berapa menit (kosong = 5)"},
+            {"deathmatch-minutes", "Deathmatch menit ke (kosong = 20)"}};
         List<DialogInput> inputs = new ArrayList<>();
         for (String[] f : fields) {
             inputs.add(DialogInput.text(f[0].replace('-', '_'), mm(f[1]))
@@ -541,6 +708,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
                 return;
             }
             clear(p);
+            if (type.equals("uhc")) applyLobby();
             p.setGameMode(GameMode.SURVIVAL);
             if (type.equals("uhc")) registered.add(p.getUniqueId());
             else registered.remove(p.getUniqueId());
@@ -549,7 +717,35 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
     }
 
     private void start(Player admin) {
-        if (running || !admin(admin)) return;
+        if (running || countdown != null || !admin(admin)) return;
+        Location spot = getConfig().getLocation("arena-uhc");
+        if (spot == null || !spot.isWorldLoaded()) {
+            msg(admin, "<red>Set lokasi event Speed UHC dulu.");
+            return;
+        }
+        if (Bukkit.getOnlinePlayers().stream().noneMatch(p -> registered.contains(p.getUniqueId()) && hasSession(p))) {
+            msg(admin, "<red>Belum ada yang gabung lewat /event.");
+            return;
+        }
+        int[] left = {10};
+        countdown = getServer().getScheduler().runTaskTimer(this, () -> {
+            if (left[0] == 0) {
+                countdown.cancel();
+                countdown = null;
+                begin(admin);
+                return;
+            }
+            float pitch = left[0] > 3 ? 1f : 1.8f - 0.2f * left[0];
+            for (Player p : spot.getWorld().getPlayers()) {
+                p.showTitle(Title.title(mm("<yellow><bold>" + left[0]), mm("<gray>Event segera dimulai")));
+                p.playSound(p.getLocation(), Sound.BLOCK_NOTE_BLOCK_PLING, 1f, pitch);
+            }
+            left[0]--;
+        }, 0L, 20L);
+    }
+
+    private void begin(Player admin) {
+        if (running) return;
         Location arena = getConfig().getLocation("arena-uhc");
         if (arena == null || !arena.isWorldLoaded()) {
             msg(admin, "<red>Set lokasi event Speed UHC dulu.");
@@ -565,21 +761,33 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         }
         running = true;
         finished = false;
+        kills.clear();
         elapsed = 0;
         total = players.size();
         world = arena.getWorld();
         WorldBorder border = world.getWorldBorder();
         oldCenter = border.getCenter();
         oldSize = border.getSize();
-        int radius = (int) Math.max(50, number("radius", 500));
+        int radius = (int) Math.max(50, number("border-size", 500)) / 2;
+        oldWarning = border.getWarningDistance();
+        oldDamage = border.getDamageAmount();
+        oldBuffer = border.getDamageBuffer();
         border.setCenter(arena);
         border.setSize(radius * 2.0);
+        border.setWarningDistance((int) Math.max(0, number("border-warning", 10)));
+        border.setDamageBuffer(0);
+        border.setDamageAmount(Math.max(0, number("border-damage", 1)));
+        shrinking = false;
 
         ThreadLocalRandom r = ThreadLocalRandom.current();
         for (Player p : players) {
             alive.add(p.getUniqueId());
             clear(p);
             p.setGameMode(GameMode.SURVIVAL);
+            if (on("kit")) {
+                p.addPotionEffect(new PotionEffect(PotionEffectType.HASTE, 60 * 20, 1));
+                p.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 60 * 20, 0));
+            }
             if (getConfig().getBoolean("spread", true)) {
                 int x = arena.getBlockX() + r.nextInt(-radius + 10, radius - 10);
                 int z = arena.getBlockZ() + r.nextInt(-radius + 10, radius - 10);
@@ -591,17 +799,25 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         registered.clear();
         set("open-uhc", false);
         announce(world, mm("<gold><bold>Speed UHC dimulai! <gray>Cari resource dulu."));
-        if (on("animasi")) for (Player p : players) {
-            title(p, "<gold><bold>SPEED UHC", "<gray>Cari resource dulu!", Sound.UI_TOAST_CHALLENGE_COMPLETE);
+        for (Player p : players) {
+            title(p, "<gold><bold>MULAI!", "<gray>Cari resource dulu!", Sound.EVENT_RAID_HORN);
         }
     }
 
     private void stop() {
+        if (countdown != null) {
+            countdown.cancel();
+            countdown = null;
+        }
         if (!running) return;
         running = false;
         if (endTask != null) endTask.cancel();
+        removeSupply();
         world.getWorldBorder().setCenter(oldCenter);
         world.getWorldBorder().setSize(oldSize);
+        world.getWorldBorder().setWarningDistance(oldWarning);
+        world.getWorldBorder().setDamageAmount(oldDamage);
+        world.getWorldBorder().setDamageBuffer(oldBuffer);
         List<UUID> players = new ArrayList<>(alive);
         alive.clear();
         players.addAll(spectators);
@@ -611,10 +827,15 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
             if (p != null) restore(p);
         }
         for (Player p : world.getPlayers()) p.setScoreboard(Bukkit.getScoreboardManager().getMainScoreboard());
+        applyLobby();
     }
 
     private void tick() {
-        if (!running) return;
+        waitingBoard("purge", "<red><bold>THE PURGE");
+        if (!running) {
+            waitingBoard("uhc", "<gold><bold>SPEED UHC");
+            return;
+        }
         elapsed++;
         long left = pvpSeconds() - elapsed;
         if (left == 0) pvpAlert();
@@ -628,10 +849,16 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         long shrinkAt = (long) (number("shrink-start", 10) * 60);
         double min = Math.max(10, number("min-radius", 50)) * 2;
         if (elapsed == shrinkAt) announce(world, mm("<red>Border mulai menyusut!"));
-        if (elapsed > shrinkAt && border.getSize() > min) {
-            double step = Math.max(0, number("shrink-per-minute", 40)) * 2 / 60.0;
-            border.setSize(Math.max(min, border.getSize() - step));
+        double perSecond = Math.max(0, number("shrink-per-minute", 40)) * 2 / 60.0;
+        if (!shrinking && elapsed >= shrinkAt && border.getSize() > min && perSecond > 0) {
+            shrinking = true;
+            // Satu perintah berdurasi supaya border bergerak halus
+            border.setSize(min, Math.max(1L, (long) ((border.getSize() - min) / perSecond)));
         }
+
+        long every = Math.max(60, (long) (number("airdrop-minutes", 5) * 60));
+        if (on("airdrop") && elapsed > 0 && elapsed % every == 0) autoLoot();
+        if (on("deathmatch") && elapsed == (long) (number("deathmatch-minutes", 20) * 60)) deathmatch();
 
         Scoreboard board = Bukkit.getScoreboardManager().getNewScoreboard();
         Objective obj = board.registerNewObjective("uhc", Criteria.DUMMY, mm(text("uhc-title")));
@@ -641,6 +868,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         line(obj, "b", 3, left > 0 ? "<yellow>PvP: <white>" + time(left) : "<red><bold>PvP ON");
         line(obj, "c", 2, "<aqua>Radius border: <white>" + Math.round(border.getSize() / 2));
         line(obj, "d", 1, "<green>Hidup: <white>" + alive.size());
+        if (on("kill")) line(obj, "e", 0, "<gold>Top kill: <white>" + topKill());
         for (Player p : world.getPlayers()) p.setScoreboard(board);
     }
 
@@ -672,8 +900,15 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         finished = true;
         String winner = id == null ? "-" : Bukkit.getOfflinePlayer(id).getName();
         announce(world, mm("<gold><bold>Pemenang Speed UHC: <white>" + winner));
+        if (on("kill")) announce(world, mm("<gold>Top kill: <white>" + topKill()));
         if (id != null) celebrate(Bukkit.getPlayer(id));
         endTask = getServer().getScheduler().runTaskLater(this, this::stop, 100L);
+    }
+
+    private String topKill() {
+        return kills.entrySet().stream().max(Map.Entry.comparingByValue())
+            .map(k -> Bukkit.getOfflinePlayer(k.getKey()).getName() + " (" + k.getValue() + ")")
+            .orElse("-");
     }
 
     private boolean participant(Player p) {
@@ -924,6 +1159,11 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
             e.deathMessage(null);
             announce(w, death);
         }
+        Player killer = e.getEntity().getKiller();
+        if (inEvent(e.getEntity()) && killer != null && killer != e.getEntity() && inEvent(killer)) {
+            kills.merge(killer.getUniqueId(), 1, Integer::sum);
+        }
+        if (inEvent(e.getEntity()) && on("head")) e.getDrops().add(goldenHead(e.getEntity()));
         if (inEvent(e.getEntity())) {
             spectators.add(e.getEntity().getUniqueId());
             if (on("animasi")) w.strikeLightningEffect(e.getEntity().getLocation());
@@ -1043,9 +1283,9 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
     @EventHandler(ignoreCancelled = true, priority = org.bukkit.event.EventPriority.MONITOR)
     public void onVein(BlockBreakEvent e) {
         Player p = e.getPlayer();
-        if (!on("veinmine") || !inEvent(p) || veinMining.contains(p.getUniqueId())) return;
+        if (!inEvent(p) || veinMining.contains(p.getUniqueId())) return;
         Block first = e.getBlock();
-        Object ore = oreGroup(first.getType());
+        Object ore = veinGroup(first.getType());
         if (ore == null || first.getDrops(p.getInventory().getItemInMainHand()).isEmpty()) return;
 
         // Cari ore sejenis yang menempel (termasuk diagonal), maksimal 64 blok
@@ -1059,7 +1299,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
                 for (int y = -1; y <= 1; y++) {
                     for (int z = -1; z <= 1; z++) {
                         Block next = current.getRelative(x, y, z);
-                        if (found.size() < 64 && ore.equals(oreGroup(next.getType())) && found.add(next)) {
+                        if (found.size() < 64 && ore.equals(veinGroup(next.getType())) && found.add(next)) {
                             queue.add(next);
                         }
                     }
@@ -1075,7 +1315,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         try {
             for (Block b : blocks) {
                 if (!p.isOnline() || p.isDead() || !inEvent(p)) break;
-                if (!ore.equals(oreGroup(b.getType()))) continue;
+                if (!ore.equals(veinGroup(b.getType()))) continue;
                 if (b.getDrops(p.getInventory().getItemInMainHand()).isEmpty()) break;
                 if (on("animasi")) b.getWorld().spawnParticle(Particle.HAPPY_VILLAGER, b.getLocation().add(0.5, 0.5, 0.5), 8, 0.3, 0.3, 0.3);
                 p.breakBlock(b);
@@ -1085,12 +1325,294 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         }
     }
 
+    private Object veinGroup(Material m) {
+        if (Tag.LOGS.isTagged(m)) return on("timber") ? m : null;
+        return on("veinmine") ? oreGroup(m) : null;
+    }
+
     private static Object oreGroup(Material m) {
         for (Tag<Material> tag : List.of(Tag.COAL_ORES, Tag.IRON_ORES, Tag.COPPER_ORES, Tag.GOLD_ORES,
                 Tag.REDSTONE_ORES, Tag.LAPIS_ORES, Tag.DIAMOND_ORES, Tag.EMERALD_ORES)) {
             if (tag.isTagged(m)) return tag;
         }
         return m == Material.NETHER_QUARTZ_ORE || m == Material.ANCIENT_DEBRIS ? m : null;
+    }
+
+    // ---------- Golden Head ----------
+
+    private ItemStack goldenHead(Player victim) {
+        ItemStack head = new ItemStack(Material.PLAYER_HEAD);
+        head.editMeta(org.bukkit.inventory.meta.SkullMeta.class, meta -> {
+            meta.setOwningPlayer(victim);
+            meta.displayName(mm("<gold>Golden Head <gray>(klik kanan)"));
+            meta.getPersistentDataContainer().set(new org.bukkit.NamespacedKey(this, "head"),
+                org.bukkit.persistence.PersistentDataType.BYTE, (byte) 1);
+        });
+        return head;
+    }
+
+    @EventHandler
+    public void onHead(org.bukkit.event.player.PlayerInteractEvent e) {
+        ItemStack item = e.getItem();
+        if (item == null || !e.getAction().isRightClick() || !item.hasItemMeta()
+                || !item.getItemMeta().getPersistentDataContainer().has(new org.bukkit.NamespacedKey(this, "head"))) return;
+        e.setCancelled(true);
+        Player p = e.getPlayer();
+        if (!inEvent(p)) return;
+        item.setAmount(item.getAmount() - 1);
+        p.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, 5 * 20, 2));
+        p.addPotionEffect(new PotionEffect(PotionEffectType.ABSORPTION, 120 * 20, 0));
+    }
+
+    // ---------- Airdrop dan deathmatch ----------
+
+    private int chance(String tier) {
+        int fallback = tier.equals("common") ? 100 : tier.equals("rare") ? 40 : 15;
+        return (int) Math.max(0, Math.min(100, number("loot-" + tier + "-chance", fallback)));
+    }
+
+    // Admin tidak pernah jatuh otomatis
+    private void autoLoot() {
+        for (String tier : List.of("common", "rare", "epic")) {
+            if (ThreadLocalRandom.current().nextInt(100) < chance(tier)) dropLoot(tier);
+        }
+    }
+
+    private ItemStack[] loot(String tier) {
+        return switch (tier) {
+            case "common" -> new ItemStack[] {new ItemStack(Material.IRON_INGOT, 8),
+                new ItemStack(Material.ARROW, 16), new ItemStack(Material.COOKED_BEEF, 8),
+                new ItemStack(Material.APPLE, 3)};
+            case "rare" -> new ItemStack[] {new ItemStack(Material.DIAMOND, 4),
+                new ItemStack(Material.GOLDEN_APPLE, 2), new ItemStack(Material.BOW),
+                new ItemStack(Material.ARROW, 24)};
+            case "epic" -> new ItemStack[] {new ItemStack(Material.DIAMOND, 10),
+                new ItemStack(Material.GOLDEN_APPLE, 4), new ItemStack(Material.ENDER_PEARL, 3),
+                new ItemStack(Material.DIAMOND_CHESTPLATE)};
+            default -> new ItemStack[] {new ItemStack(Material.NETHERITE_SWORD),
+                new ItemStack(Material.NETHERITE_CHESTPLATE), new ItemStack(Material.ENCHANTED_GOLDEN_APPLE, 2),
+                new ItemStack(Material.TOTEM_OF_UNDYING), new ItemStack(Material.ENDER_PEARL, 8)};
+        };
+    }
+
+    private static String color(String tier) {
+        return switch (tier) {
+            case "common" -> "<white>";
+            case "rare" -> "<aqua>";
+            case "epic" -> "<light_purple>";
+            default -> "<red>";
+        };
+    }
+
+    private boolean dropLoot(String tier) {
+        if (!running) return false;
+        WorldBorder border = world.getWorldBorder();
+        Location spot = border.getCenter();
+        String[] saved = text("loot-" + tier).split(" ");
+        if (saved[0].equals("random")) spot = randomSpot(border);
+        else if (saved.length == 2) {
+            try {
+                Location chosen = new Location(world, Integer.parseInt(saved[0]), 0, Integer.parseInt(saved[1]));
+                chosen.setY(spot.getY());
+                spot = border.isInside(chosen) ? chosen : randomSpot(border);
+            } catch (NumberFormatException ignored) {
+                // koordinat rusak: pakai tengah
+            }
+        }
+        Block block = world.getHighestBlockAt(spot.getBlockX(), spot.getBlockZ()).getRelative(0, 1, 0);
+        block.setType(Material.CHEST);
+        if (!(block.getState() instanceof org.bukkit.block.Chest chest)) return false;
+        chest.getBlockInventory().addItem(loot(tier));
+        lootChests.add(block);
+        String name = color(tier) + "<bold>LOOT " + tier.toUpperCase(Locale.ROOT);
+        String at = "X " + block.getX() + "  Y " + block.getY() + "  Z " + block.getZ();
+        announce(world, mm(name + " <reset><white>" + at));
+        for (Player p : world.getPlayers()) title(p, name, "<white>" + at, Sound.BLOCK_NOTE_BLOCK_PLING);
+        return true;
+    }
+
+    private Location randomSpot(WorldBorder border) {
+        int half = Math.max(1, (int) (border.getSize() / 2) - 3);
+        ThreadLocalRandom r = ThreadLocalRandom.current();
+        return border.getCenter().add(r.nextInt(-half, half + 1), 0, r.nextInt(-half, half + 1));
+    }
+
+    private void lootInput(Player p, String tier) {
+        if (!admin(p)) return;
+        List<DialogInput> inputs = List.of(
+            DialogInput.text("x", mm("X")).maxLength(10).build(),
+            DialogInput.text("z", mm("Z")).maxLength(10).build());
+        show(p, DialogBase.builder(mm("<gold><bold>Koordinat " + tier)).inputs(inputs).build(),
+            DialogType.confirmation(
+                button("<green>Simpan", (v, a) -> {
+                    if (!admin(p)) return;
+                    try {
+                        set("loot-" + tier, Integer.parseInt(Objects.toString(v.getText("x"), "").trim()) + " "
+                            + Integer.parseInt(Objects.toString(v.getText("z"), "").trim()));
+                    } catch (NumberFormatException ex) {
+                        msg(p, "<red>Angka tidak valid.");
+                    }
+                    tierMenu(p, tier);
+                }),
+                button("<gray>Batal", (v, a) -> tierMenu(p, tier))));
+    }
+
+    private void removeSupply() {
+        for (Block block : lootChests) {
+            if (block.getState() instanceof org.bukkit.block.Chest chest) {
+                chest.getBlockInventory().clear();
+                block.setType(Material.AIR);
+            }
+        }
+        lootChests.clear();
+    }
+
+    private void manualDrop(Player p, String tier) {
+        if (!admin(p)) return;
+        if (dropLoot(tier)) msg(p, "<green>Loot " + tier + " dijatuhkan.");
+        else msg(p, "<red>Loot gagal. Speed UHC harus sedang berjalan.");
+    }
+
+    private void lootHere(Player p, String tier) {
+        if (!admin(p)) return;
+        Location event = getConfig().getLocation("arena-uhc");
+        if (event == null || !p.getWorld().equals(event.getWorld())) {
+            msg(p, "<red>Berdiri di world event Speed UHC dulu.");
+            return;
+        }
+        set("loot-" + tier, p.getLocation().getBlockX() + " " + p.getLocation().getBlockZ());
+        msg(p, "<green>Koordinat loot " + tier + " disimpan.");
+    }
+
+    private void lootCommand(Player p, String[] args) {
+        String action = args.length > 1 ? args[1].toLowerCase(Locale.ROOT) : "";
+        String tier = args.length > 2 ? args[2].toLowerCase(Locale.ROOT) : "";
+        if (action.isEmpty()) {
+            lootMenu(p);
+            return;
+        }
+        if (!TIERS.contains(tier)) {
+            msg(p, "<gray>/zevent loot [drop|set|reset|chance|mode] [common|rare|epic|admin]");
+            return;
+        }
+        try {
+            switch (action) {
+                case "drop" -> manualDrop(p, tier);
+                case "mode" -> {
+                    String mode = args.length > 3 ? args[3].toLowerCase(Locale.ROOT) : "";
+                    if (mode.equals("koor")) lootHere(p, tier);
+                    else if (mode.equals("random") || mode.equals("tengah")) {
+                        set("loot-" + tier, mode.equals("random") ? "random" : "");
+                        msg(p, "<green>Loot " + tier + ": " + mode);
+                    } else msg(p, "<gray>/zevent loot mode [jenis] [tengah|koor|random]");
+                }
+                case "set" -> {
+                    if (args.length < 5) lootHere(p, tier);
+                    else {
+                        set("loot-" + tier, Integer.parseInt(args[3]) + " " + Integer.parseInt(args[4]));
+                        msg(p, "<green>Koordinat loot " + tier + " disimpan.");
+                    }
+                }
+                case "reset" -> {
+                    set("loot-" + tier, "");
+                    msg(p, "<green>Loot " + tier + " kembali ke tengah.");
+                }
+                case "chance" -> {
+                    if (tier.equals("admin") || args.length < 4) {
+                        msg(p, "<gray>/zevent loot chance [common|rare|epic] [0-100]");
+                        return;
+                    }
+                    set("loot-" + tier + "-chance", Math.max(0, Math.min(100, Integer.parseInt(args[3]))));
+                    msg(p, "<green>Peluang " + tier + ": " + chance(tier) + "%");
+                }
+                default -> msg(p, "<gray>/zevent loot [drop|set|reset|chance] [tier]");
+            }
+        } catch (NumberFormatException ex) {
+            msg(p, "<red>Angka tidak valid.");
+        }
+    }
+
+    private void lootMenu(Player p) {
+        if (!admin(p)) return;
+        List<ActionButton> buttons = new ArrayList<>();
+        for (String tier : TIERS) {
+            buttons.add(button(color(tier) + "Loot " + tier, (v, a) -> tierMenu(p, tier)));
+        }
+        buttons.add(toggle(p, "airdrop", "Jatuh otomatis", () -> lootMenu(p)));
+        buttons.add(button("<gray>← Kembali", (v, a) -> uhcMenu(p)));
+        menu(p, "<gold><bold>LOOTDROP", buttons, 2);
+    }
+
+    private void tierMenu(Player p, String tier) {
+        if (!admin(p)) return;
+        String spot = text("loot-" + tier).isBlank() ? "tengah" : text("loot-" + tier);
+        List<ActionButton> buttons = new ArrayList<>();
+        buttons.add(button("<green>▼ Jatuhkan sekarang", (v, a) -> manualDrop(p, tier)));
+        buttons.add(button("<aqua>Set koordinat di sini", (v, a) -> {
+            lootHere(p, tier);
+            tierMenu(p, tier);
+        }));
+        buttons.add(button("<yellow>Koordinat: " + spot + " (reset)", (v, a) -> {
+            if (!admin(p)) return;
+            set("loot-" + tier, "");
+            tierMenu(p, tier);
+        }));
+        buttons.add(button("<light_purple>Posisi random", (v, a) -> {
+            if (!admin(p)) return;
+            set("loot-" + tier, "random");
+            tierMenu(p, tier);
+        }));
+        buttons.add(button("<aqua>Ketik koordinat X Z", (v, a) -> lootInput(p, tier)));
+        if (!tier.equals("admin")) {
+            for (int step : new int[] {-10, 10}) {
+                buttons.add(button("Peluang " + chance(tier) + "% (" + (step > 0 ? "+" : "") + step + ")", (v, a) -> {
+                    if (!admin(p)) return;
+                    set("loot-" + tier + "-chance", Math.max(0, Math.min(100, chance(tier) + step)));
+                    tierMenu(p, tier);
+                }));
+            }
+        }
+        buttons.add(button("<gray>← Kembali", (v, a) -> lootMenu(p)));
+        menu(p, color(tier) + "<bold>LOOT " + tier.toUpperCase(Locale.ROOT), buttons, 2);
+    }
+
+    private void deathmatch() {
+        Location center = world.getWorldBorder().getCenter();
+        world.getWorldBorder().setSize(Math.min(world.getWorldBorder().getSize(), 60), 10L);
+        shrinking = true;
+        ThreadLocalRandom r = ThreadLocalRandom.current();
+        for (UUID id : alive) {
+            Player p = Bukkit.getPlayer(id);
+            if (p == null || p.isDead()) continue;
+            int x = center.getBlockX() + r.nextInt(-15, 16);
+            int z = center.getBlockZ() + r.nextInt(-15, 16);
+            p.teleportAsync(new Location(world, x + 0.5, world.getHighestBlockYAt(x, z) + 1, z + 0.5));
+        }
+        for (Player p : world.getPlayers()) {
+            title(p, "<red><bold>DEATHMATCH!", "<gray>Semua ditarik ke tengah", Sound.ENTITY_ENDER_DRAGON_GROWL);
+        }
+    }
+
+    // ---------- Auto masak ----------
+
+    @EventHandler
+    public void onMeat(org.bukkit.event.entity.EntityDeathEvent e) {
+        Player killer = e.getEntity().getKiller();
+        if (e.getEntity() instanceof Player || killer == null || !inEvent(killer) || !on("masak")) return;
+        List<ItemStack> drops = e.getDrops();
+        for (int i = 0; i < drops.size(); i++) {
+            Material cooked = switch (drops.get(i).getType()) {
+                case BEEF -> Material.COOKED_BEEF;
+                case PORKCHOP -> Material.COOKED_PORKCHOP;
+                case CHICKEN -> Material.COOKED_CHICKEN;
+                case MUTTON -> Material.COOKED_MUTTON;
+                case RABBIT -> Material.COOKED_RABBIT;
+                case COD -> Material.COOKED_COD;
+                case SALMON -> Material.COOKED_SALMON;
+                default -> null;
+            };
+            if (cooked != null) drops.set(i, new ItemStack(cooked, drops.get(i).getAmount()));
+        }
     }
 
     // ---------- Animasi ----------
@@ -1134,7 +1656,9 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         return w.getName().equals(main) || w.getName().equals(main + "_nether") || w.getName().equals(main + "_the_end");
     }
 
-    private boolean on(String key) { return getConfig().getBoolean(key, key.startsWith("staff-") || key.equals("veinmine") || key.equals("animasi")); }
+    private boolean on(String key) { return getConfig().getBoolean(key, key.startsWith("staff-") || key.equals("veinmine") || key.equals("animasi")
+        || key.equals("timber") || key.equals("masak") || key.equals("kill")
+        || key.equals("kit") || key.equals("head") || key.equals("airdrop") || key.equals("deathmatch") || key.startsWith("lobby-")); }
 
     private void set(String key, Object value) {
         getConfig().set(key, value);
