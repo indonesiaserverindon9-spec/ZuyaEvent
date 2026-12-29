@@ -134,8 +134,8 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
                 switch (second) {
                     case "" -> purgeMenu(p);
                     case "open", "close" -> setOpen(p, "purge", second.equals("open"));
-                    case "setarena" -> setArena(p, "purge", "The Purge");
-                    default -> msg(p, "<gray>/zevent purge [open|close|setarena]");
+                    case "setevent" -> setArena(p, "purge", "The Purge");
+                    default -> msg(p, "<gray>/zevent purge [open|close|setevent]");
                 }
             }
             case "allow" -> {
@@ -172,7 +172,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
                 }
             }
             case "open", "close" -> setOpen(p, "uhc", action.equals("open"));
-            case "setarena" -> setArena(p, "uhc", "Speed UHC");
+            case "setevent" -> setArena(p, "uhc", "Speed UHC");
             case "veinmine", "animasi" -> {
                 String value = args.length > 2 ? args[2].toLowerCase(Locale.ROOT) : "";
                 if (value.equals("on") || value.equals("off")) {
@@ -202,7 +202,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
                 set(key, value);
                 msg(p, "<green>" + key + " disimpan.");
             }
-            default -> msg(p, "<gray>/zevent uhc [start|stop|open|close|setarena|mode|set|veinmine|animasi]");
+            default -> msg(p, "<gray>/zevent uhc [start|stop|open|close|setevent|mode|set|veinmine|animasi]");
         }
     }
 
@@ -239,9 +239,9 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
                     "menang", "bunuh", "heal", "invsee", "effect");
             } else if (args.length == 2) {
                 options = switch (first) {
-                    case "uhc" -> List.of("start", "stop", "open", "close", "setarena", "mode", "set",
+                    case "uhc" -> List.of("start", "stop", "open", "close", "setevent", "mode", "set",
                         "veinmine", "animasi");
-                    case "purge" -> List.of("open", "close", "setarena");
+                    case "purge" -> List.of("open", "close", "setevent");
                     case "allow" -> List.of("staff", "global");
                     case "blacklist" -> List.of("list", "add", "remove");
                     case "menang", "bunuh", "heal", "invsee", "effect" ->
@@ -288,10 +288,10 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
 
     private void setArena(Player p, String type, String name) {
         if (mainWorld(p.getWorld())) {
-            msg(p, "<red>Arena tidak boleh di world utama.");
+            msg(p, "<red>Lokasi event tidak boleh di world utama.");
         } else {
             set("arena-" + type, p.getLocation());
-            msg(p, "<green>Arena " + name + " disimpan.");
+            msg(p, "<green>Lokasi event " + name + " disimpan.");
         }
     }
 
@@ -364,7 +364,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
 
     private void protectionMenu(Player p, Runnable back) {
         if (!admin(p)) return;
-        menu(p, "<light_purple><bold>PROTEKSI ARENA", List.of(
+        menu(p, "<light_purple><bold>PROTEKSI EVENT", List.of(
             button("<gold>★ Staff", (v, a) -> groupMenu(p, "staff-", "STAFF", () -> protectionMenu(p, back))),
             button("<aqua>☺ Global", (v, a) -> groupMenu(p, "", "GLOBAL", () -> protectionMenu(p, back))),
             button("<red>⌨ Blacklist command", (v, a) -> blacklistMenu(p, back)),
@@ -407,7 +407,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
     }
 
     private ActionButton arenaButton(Player p, String type, String name, Runnable back) {
-        return button("<aqua>⌖ Set arena " + name, (v, a) -> {
+        return button("<aqua>⌖ Set lokasi event " + name, (v, a) -> {
             if (!admin(p)) return;
             setArena(p, type, name);
             back.run();
@@ -522,7 +522,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         if (!on("open-" + type) || (running && type.equals("uhc"))) {
             msg(p, "<red>Event sedang ditutup.");
         } else if (arena == null || !arena.isWorldLoaded()) {
-            msg(p, "<red>Arena belum diatur admin.");
+            msg(p, "<red>Lokasi event belum diatur admin.");
         } else if (alive.contains(p.getUniqueId()) || p.isDead()) {
             msg(p, "<red>Kamu sedang dalam event.");
         } else {
@@ -537,14 +537,14 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
                     sessions.set(p.getUniqueId().toString(), null);
                     saveSessions();
                 }
-                msg(p, "<red>Gagal teleport ke arena.");
+                msg(p, "<red>Gagal teleport ke event.");
                 return;
             }
             clear(p);
             p.setGameMode(GameMode.SURVIVAL);
             if (type.equals("uhc")) registered.add(p.getUniqueId());
             else registered.remove(p.getUniqueId());
-            msg(p, "<green>Kamu masuk arena. Barang survival disimpan.");
+            msg(p, "<green>Kamu masuk event. Barang survival disimpan.");
         }
     }
 
@@ -552,7 +552,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         if (running || !admin(admin)) return;
         Location arena = getConfig().getLocation("arena-uhc");
         if (arena == null || !arena.isWorldLoaded()) {
-            msg(admin, "<red>Set arena Speed UHC dulu.");
+            msg(admin, "<red>Set lokasi event Speed UHC dulu.");
             return;
         }
         List<Player> players = new ArrayList<>();
@@ -879,7 +879,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
                 if (hasSession(p)) e.setCancelled(true);
             } else {
                 e.setCancelled(true);
-                msg(p, "<red>Command ini diblokir di arena.");
+                msg(p, "<red>Command ini diblokir di event.");
             }
             return;
         }
