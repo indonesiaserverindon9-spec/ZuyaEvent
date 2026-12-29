@@ -37,6 +37,7 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.FireworkMeta;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.scoreboard.*;
 
@@ -44,12 +45,26 @@ import java.io.File;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.*;
+import java.util.function.Consumer;
 import java.util.concurrent.ThreadLocalRandom;
 
 public final class ZuyaEvent extends JavaPlugin implements Listener {
     private static final String BLACKLIST = "home,homes,zhome,sethome,back,spawn,warp,rtp,tpa,tpaccept,tpahere,ec,enderchest,bp,backpack,ah,trade,pay,shop,sell,kit,mv,mvtp";
     private static final List<String> SETTINGS = List.of("uhc-title", "pvp-minutes", "apple-chance",
         "tool-enchant", "sword-enchant", "radius", "shrink-start", "shrink-per-minute", "min-radius");
+    private boolean finished;
+    private static final Map<String, PotionEffectType> EFFECTS = new LinkedHashMap<>();
+    static {
+        EFFECTS.put("speed", PotionEffectType.SPEED);
+        EFFECTS.put("strength", PotionEffectType.STRENGTH);
+        EFFECTS.put("regen", PotionEffectType.REGENERATION);
+        EFFECTS.put("jump", PotionEffectType.JUMP_BOOST);
+        EFFECTS.put("resistance", PotionEffectType.RESISTANCE);
+        EFFECTS.put("fire", PotionEffectType.FIRE_RESISTANCE);
+        EFFECTS.put("invis", PotionEffectType.INVISIBILITY);
+        EFFECTS.put("vision", PotionEffectType.NIGHT_VISION);
+        EFFECTS.put("glow", PotionEffectType.GLOWING);
+    }
     private final Set<UUID> veinMining = new HashSet<>();
     private final Set<UUID> registered = new HashSet<>();
     private final Set<UUID> alive = new HashSet<>();
@@ -133,11 +148,12 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
                 } else msg(p, "<gray>/zevent allow [staff|global] [hit|break|place|use] [on|off]");
             }
             case "blacklist" -> blacklistCommand(p, second, third);
+            case "menang", "bunuh", "heal", "invsee", "effect" -> playerCommand(p, first, args);
             case "pulangkan" -> {
                 sendAllHome();
                 msg(p, "<green>Semua peserta online dipulangkan.");
             }
-            default -> msg(p, "<gray>/zevent [uhc|purge|allow|blacklist|pulangkan]");
+            default -> msg(p, "<gray>/zevent [uhc|purge|allow|blacklist|pulangkan|menang|bunuh|heal|invsee|effect]");
         }
     }
 
@@ -157,6 +173,13 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
             }
             case "open", "close" -> setOpen(p, "uhc", action.equals("open"));
             case "setarena" -> setArena(p, "uhc", "Speed UHC");
+            case "veinmine", "animasi" -> {
+                String value = args.length > 2 ? args[2].toLowerCase(Locale.ROOT) : "";
+                if (value.equals("on") || value.equals("off")) {
+                    set(action, value.equals("on"));
+                    msg(p, "<green>" + action + ": " + value);
+                } else msg(p, "<gray>/zevent uhc " + action + " [on|off]");
+            }
             case "mode" -> {
                 String mode = args.length > 2 ? args[2].toLowerCase(Locale.ROOT) : "";
                 if (mode.equals("sebar") || mode.equals("titik")) {
@@ -179,7 +202,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
                 set(key, value);
                 msg(p, "<green>" + key + " disimpan.");
             }
-            default -> msg(p, "<gray>/zevent uhc [start|stop|open|close|setarena|mode|set]");
+            default -> msg(p, "<gray>/zevent uhc [start|stop|open|close|setarena|mode|set|veinmine|animasi]");
         }
     }
 
@@ -212,25 +235,36 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
             String first = args.length > 1 ? args[0].toLowerCase(Locale.ROOT) : "";
             String second = args.length > 2 ? args[1].toLowerCase(Locale.ROOT) : "";
             if (args.length == 1) {
-                options = List.of("uhc", "purge", "allow", "blacklist", "pulangkan");
+                options = List.of("uhc", "purge", "allow", "blacklist", "pulangkan",
+                    "menang", "bunuh", "heal", "invsee", "effect");
             } else if (args.length == 2) {
                 options = switch (first) {
-                    case "uhc" -> List.of("start", "stop", "open", "close", "setarena", "mode", "set");
+                    case "uhc" -> List.of("start", "stop", "open", "close", "setarena", "mode", "set",
+                        "veinmine", "animasi");
                     case "purge" -> List.of("open", "close", "setarena");
                     case "allow" -> List.of("staff", "global");
                     case "blacklist" -> List.of("list", "add", "remove");
+                    case "menang", "bunuh", "heal", "invsee", "effect" ->
+                        Bukkit.getOnlinePlayers().stream().map(Player::getName).toList();
                     default -> List.of();
                 };
             } else if (args.length == 3) {
-                if (first.equals("uhc") && second.equals("mode")) options = List.of("sebar", "titik");
+                if (first.equals("effect")) {
+                    List<String> names = new ArrayList<>(EFFECTS.keySet());
+                    names.add("clear");
+                    options = names;
+                } else if (first.equals("uhc") && second.equals("mode")) options = List.of("sebar", "titik");
                 else if (first.equals("uhc") && second.equals("set")) options = SETTINGS;
+                else if (first.equals("uhc") && (second.equals("veinmine") || second.equals("animasi"))) {
+                    options = List.of("on", "off");
+                }
                 else if (first.equals("allow")) options = List.of("hit", "break", "place", "use");
             } else if (args.length == 4 && first.equals("allow")) {
                 options = List.of("on", "off");
             }
         }
         String typed = args[args.length - 1].toLowerCase(Locale.ROOT);
-        return options.stream().filter(o -> o.startsWith(typed)).toList();
+        return options.stream().filter(o -> o.toLowerCase(Locale.ROOT).startsWith(typed)).toList();
     }
 
     // ---------- Aksi bersama (menu dan command) ----------
@@ -278,6 +312,8 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         menu(p, "<gradient:#00e5ff:#b388ff><bold>ADMIN EVENT", List.of(
             button("<green>⚔ Speed UHC", (v, a) -> uhcMenu(p)),
             button("<red>☠ The Purge", (v, a) -> purgeMenu(p)),
+            button("<aqua>👥 Kelola player", (v, a) -> playerList(p, "PILIH PLAYER",
+                new ArrayList<>(Bukkit.getOnlinePlayers()), t -> playerMenu(p, t), () -> adminMenu(p))),
             button("<yellow>⏏ Pulangkan semua", (v, a) -> {
                 if (!admin(p)) return;
                 sendAllHome();
@@ -295,6 +331,15 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
                 if (running) stop(); else start(p);
             }),
             toggle(p, "open-uhc", "Pendaftaran", () -> uhcMenu(p)),
+            toggle(p, "veinmine", "Veinmine", () -> uhcMenu(p)),
+            toggle(p, "animasi", "Animasi", () -> uhcMenu(p)),
+            button("<gold>★ Set pemenang", (v, a) -> {
+                if (!admin(p)) return;
+                List<Player> list = new ArrayList<>(Bukkit.getOnlinePlayers());
+                list.removeIf(t -> !participant(t));
+                if (!running || list.isEmpty()) msg(p, "<red>Event belum berjalan atau tidak ada peserta.");
+                else playerList(p, "SET PEMENANG", list, t -> setWinner(p, t), () -> uhcMenu(p));
+            }),
             button("<yellow>⚙ Pengaturan & border", (v, a) -> settings(p)),
             button(spread ? "<green>⇄ Mode: Sebar" : "<aqua>◎ Mode: Satu titik", (v, a) -> {
                 if (!admin(p)) return;
@@ -519,6 +564,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
             return;
         }
         running = true;
+        finished = false;
         elapsed = 0;
         total = players.size();
         world = arena.getWorld();
@@ -545,7 +591,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         registered.clear();
         set("open-uhc", false);
         announce(world, mm("<gold><bold>Speed UHC dimulai! <gray>Cari resource dulu."));
-        for (Player p : players) {
+        if (on("animasi")) for (Player p : players) {
             title(p, "<gold><bold>SPEED UHC", "<gray>Cari resource dulu!", Sound.UI_TOAST_CHALLENGE_COMPLETE);
         }
     }
@@ -572,7 +618,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         elapsed++;
         long left = pvpSeconds() - elapsed;
         if (left == 0) pvpAlert();
-        if (left > 0 && left <= 5) {
+        if (on("animasi") && left > 0 && left <= 5) {
             for (Player p : world.getPlayers()) {
                 title(p, "<yellow><bold>" + left, "<gray>PvP segera aktif", Sound.BLOCK_NOTE_BLOCK_PLING);
             }
@@ -618,11 +664,141 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
     }
 
     private void eliminate(Player p) {
-        if (!alive.remove(p.getUniqueId()) || !running || total < 2 || alive.size() > 1) return;
-        String winner = alive.isEmpty() ? "-" : Bukkit.getOfflinePlayer(alive.iterator().next()).getName();
+        if (!alive.remove(p.getUniqueId()) || !running || finished || total < 2 || alive.size() > 1) return;
+        declareWinner(alive.isEmpty() ? null : alive.iterator().next());
+    }
+
+    private void declareWinner(UUID id) {
+        finished = true;
+        String winner = id == null ? "-" : Bukkit.getOfflinePlayer(id).getName();
         announce(world, mm("<gold><bold>Pemenang Speed UHC: <white>" + winner));
-        if (!alive.isEmpty()) celebrate(Bukkit.getPlayer(alive.iterator().next()));
+        if (id != null) celebrate(Bukkit.getPlayer(id));
         endTask = getServer().getScheduler().runTaskLater(this, this::stop, 100L);
+    }
+
+    private boolean participant(Player p) {
+        return alive.contains(p.getUniqueId()) || spectators.contains(p.getUniqueId());
+    }
+
+    private void setWinner(Player admin, Player target) {
+        if (!admin(admin)) return;
+        if (!running || finished) msg(admin, "<red>Event belum berjalan atau sudah ada pemenang.");
+        else if (!target.isOnline() || !participant(target)) msg(admin, "<red>Player itu bukan peserta.");
+        else declareWinner(target.getUniqueId());
+    }
+
+    // ---------- Kelola player ----------
+
+    private void playerCommand(Player p, String action, String[] args) {
+        Player target = args.length > 1 ? Bukkit.getPlayerExact(args[1]) : null;
+        if (target == null) {
+            msg(p, "<gray>/zevent " + action + " [nama player online]");
+            return;
+        }
+        switch (action) {
+            case "menang" -> setWinner(p, target);
+            case "bunuh" -> kill(p, target);
+            case "heal" -> heal(p, target);
+            case "invsee" -> invsee(p, target);
+            case "effect" -> {
+                String name = args.length > 2 ? args[2].toLowerCase(Locale.ROOT) : "";
+                if (name.equals("clear")) {
+                    clearEffects(p, target);
+                    return;
+                }
+                PotionEffectType type = EFFECTS.get(name);
+                if (type == null) {
+                    msg(p, "<gray>/zevent effect [nama] [" + String.join("|", EFFECTS.keySet()) + "|clear] [level] [detik]");
+                    return;
+                }
+                int level = 1;
+                int seconds = 60;
+                try {
+                    if (args.length > 3) level = Integer.parseInt(args[3]);
+                    if (args.length > 4) seconds = Integer.parseInt(args[4]);
+                } catch (NumberFormatException ex) {
+                    msg(p, "<red>Level dan detik harus angka.");
+                    return;
+                }
+                giveEffect(p, target, type, Math.max(1, Math.min(10, level)), Math.max(1, Math.min(3600, seconds)));
+            }
+        }
+    }
+
+    private void kill(Player admin, Player target) {
+        if (!admin(admin) || !target.isOnline() || target.isDead()) return;
+        target.setHealth(0);
+        msg(admin, "<green>" + target.getName() + " dibunuh.");
+    }
+
+    private void heal(Player admin, Player target) {
+        if (!admin(admin) || !target.isOnline()) return;
+        if (!Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "essentials:heal " + target.getName())) {
+            msg(admin, "<red>Command heal Essentials tidak ditemukan.");
+        }
+    }
+
+    private void invsee(Player admin, Player target) {
+        if (!admin(admin) || !target.isOnline()) return;
+        if (!admin.performCommand("invsee " + target.getName())) {
+            msg(admin, "<red>Command invsee tidak ditemukan.");
+        }
+    }
+
+    private void giveEffect(Player admin, Player target, PotionEffectType type, int level, int seconds) {
+        if (!admin(admin) || !target.isOnline()) return;
+        target.addPotionEffect(new PotionEffect(type, seconds * 20, level - 1));
+        msg(admin, "<green>Effect diberikan ke " + target.getName() + ".");
+    }
+
+    private void clearEffects(Player admin, Player target) {
+        if (!admin(admin) || !target.isOnline()) return;
+        for (PotionEffect effect : target.getActivePotionEffects()) target.removePotionEffect(effect.getType());
+        msg(admin, "<green>Effect " + target.getName() + " dihapus.");
+    }
+
+    private void playerList(Player p, String title, List<Player> players, Consumer<Player> pick, Runnable back) {
+        if (!admin(p)) return;
+        List<ActionButton> buttons = new ArrayList<>();
+        for (Player target : players) {
+            buttons.add(button("<white>" + target.getName(), (v, a) -> pick.accept(target)));
+        }
+        buttons.add(button("<gray>← Kembali", (v, a) -> back.run()));
+        menu(p, "<aqua><bold>" + title, buttons, 2);
+    }
+
+    private void playerMenu(Player p, Player target) {
+        if (!admin(p)) return;
+        menu(p, "<aqua><bold>" + target.getName(), List.of(
+            button("<green>❤ Heal", (v, a) -> heal(p, target)),
+            button("<red>☠ Bunuh", (v, a) -> menu(p, "<red><bold>Bunuh " + target.getName() + "?", List.of(
+                button("<red>Ya, bunuh", (v2, a2) -> kill(p, target)),
+                button("<gray>Batal", (v2, a2) -> playerMenu(p, target))
+            ), 2)),
+            button("<yellow>🎒 Invsee", (v, a) -> invsee(p, target)),
+            button("<light_purple>✦ Effect", (v, a) -> effectMenu(p, target)),
+            button("<gray>← Kembali", (v, a) -> adminMenu(p))
+        ), 2);
+    }
+
+    private void effectMenu(Player p, Player target) {
+        if (!admin(p)) return;
+        List<ActionButton> buttons = new ArrayList<>();
+        EFFECTS.forEach((name, type) -> buttons.add(button("<aqua>" + name, (v, a) -> effectLevelMenu(p, target, name, type))));
+        buttons.add(button("<red>Hapus semua effect", (v, a) -> clearEffects(p, target)));
+        buttons.add(button("<gray>← Kembali", (v, a) -> playerMenu(p, target)));
+        menu(p, "<light_purple><bold>EFFECT " + target.getName(), buttons, 2);
+    }
+
+    private void effectLevelMenu(Player p, Player target, String name, PotionEffectType type) {
+        if (!admin(p)) return;
+        menu(p, "<light_purple><bold>" + name, List.of(
+            button("Level 1 - 30 detik", (v, a) -> giveEffect(p, target, type, 1, 30)),
+            button("Level 1 - 5 menit", (v, a) -> giveEffect(p, target, type, 1, 300)),
+            button("Level 2 - 30 detik", (v, a) -> giveEffect(p, target, type, 2, 30)),
+            button("Level 2 - 5 menit", (v, a) -> giveEffect(p, target, type, 2, 300)),
+            button("<gray>← Kembali", (v, a) -> effectMenu(p, target))
+        ), 2);
     }
 
     private boolean inEvent(Player p) {
@@ -750,7 +926,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         }
         if (inEvent(e.getEntity())) {
             spectators.add(e.getEntity().getUniqueId());
-            w.strikeLightningEffect(e.getEntity().getLocation());
+            if (on("animasi")) w.strikeLightningEffect(e.getEntity().getLocation());
         }
         eliminate(e.getEntity());
     }
@@ -867,7 +1043,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
     @EventHandler(ignoreCancelled = true, priority = org.bukkit.event.EventPriority.MONITOR)
     public void onVein(BlockBreakEvent e) {
         Player p = e.getPlayer();
-        if (!inEvent(p) || veinMining.contains(p.getUniqueId())) return;
+        if (!on("veinmine") || !inEvent(p) || veinMining.contains(p.getUniqueId())) return;
         Block first = e.getBlock();
         Object ore = oreGroup(first.getType());
         if (ore == null || first.getDrops(p.getInventory().getItemInMainHand()).isEmpty()) return;
@@ -901,7 +1077,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
                 if (!p.isOnline() || p.isDead() || !inEvent(p)) break;
                 if (!ore.equals(oreGroup(b.getType()))) continue;
                 if (b.getDrops(p.getInventory().getItemInMainHand()).isEmpty()) break;
-                b.getWorld().spawnParticle(Particle.HAPPY_VILLAGER, b.getLocation().add(0.5, 0.5, 0.5), 8, 0.3, 0.3, 0.3);
+                if (on("animasi")) b.getWorld().spawnParticle(Particle.HAPPY_VILLAGER, b.getLocation().add(0.5, 0.5, 0.5), 8, 0.3, 0.3, 0.3);
                 p.breakBlock(b);
             }
         } finally {
@@ -925,7 +1101,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
     }
 
     private void celebrate(Player winner) {
-        if (winner == null) return;
+        if (winner == null || !on("animasi")) return;
         title(winner, "<gold><bold>JUARA!", "<yellow>Kamu pemenang Speed UHC", Sound.UI_TOAST_CHALLENGE_COMPLETE);
         for (long delay = 0; delay < 80; delay += 20) {
             getServer().getScheduler().runTaskLater(this, () -> {
@@ -958,7 +1134,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         return w.getName().equals(main) || w.getName().equals(main + "_nether") || w.getName().equals(main + "_the_end");
     }
 
-    private boolean on(String key) { return getConfig().getBoolean(key, key.startsWith("staff-")); }
+    private boolean on(String key) { return getConfig().getBoolean(key, key.startsWith("staff-") || key.equals("veinmine") || key.equals("animasi")); }
 
     private void set(String key, Object value) {
         getConfig().set(key, value);
