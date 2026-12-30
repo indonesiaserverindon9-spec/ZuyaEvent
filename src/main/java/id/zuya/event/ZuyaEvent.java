@@ -29,6 +29,13 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.*;
 import org.bukkit.event.entity.*;
+import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.InventoryHolder;
+import org.bukkit.inventory.meta.PotionMeta;
+import org.bukkit.inventory.meta.SkullMeta;
+import org.bukkit.potion.PotionType;
 import org.bukkit.event.inventory.InventoryOpenEvent;
 import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.event.inventory.PrepareItemCraftEvent;
@@ -78,6 +85,20 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
     private final Set<UUID> alive = new HashSet<>();
     private final Set<UUID> spectators = new HashSet<>();
     private final Set<UUID> restoring = new HashSet<>();
+    // The Purge: pendaftar -> kit (mace/sword)
+    private final Map<UUID, String> purgeKit = new HashMap<>();
+    private final Set<UUID> purgeAlive = new HashSet<>();
+    private final Set<UUID> purgeSpectators = new HashSet<>();
+    // Pemain yang di-kick, berlaku sampai event itu selesai
+    private final Set<UUID> kickedUhc = new HashSet<>();
+    private final Set<UUID> kickedPurge = new HashSet<>();
+    private BukkitTask purgeCountdown;
+    private BukkitTask purgeEndTask;
+    private boolean purgeRunning, purgeFinished, purgeShrinking, purgeDeathmatch;
+    private int purgeElapsed, purgeTotal, purgeOldWarning;
+    private World purgeWorld;
+    private Location purgeOldCenter;
+    private double purgeOldSize, purgeOldDamage, purgeOldBuffer;
     private File sessionFile;
     private YamlConfiguration sessions;
     private BukkitTask endTask;
@@ -101,6 +122,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
     @Override
     public void onDisable() {
         stop();
+        stopPurge();
         for (Player p : Bukkit.getOnlinePlayers()) restore(p);
     }
 
@@ -119,7 +141,11 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         }
         switch (args[0].toLowerCase(Locale.ROOT)) {
             case "uhc" -> join(p, "uhc");
-            case "purge" -> join(p, "purge");
+            case "purge" -> {
+                String kit = args.length > 1 ? args[1].toLowerCase(Locale.ROOT) : "";
+                if (kit.equals("mace") || kit.equals("sword")) join(p, "purge", kit);
+                else kitMenu(p);
+            }
             case "keluar" -> {
                 if (hasSession(p)) leave(p);
                 else msg(p, "<red>Kamu tidak sedang dalam event.");
@@ -144,7 +170,15 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
                     case "" -> purgeMenu(p);
                     case "open", "close" -> setOpen(p, "purge", second.equals("open"));
                     case "setevent" -> setArena(p, "purge", "The Purge");
-                    default -> msg(p, "<gray>/zevent purge [open|close|setevent]");
+                    case "start" -> startPurge(p);
+                    case "stop" -> {
+                        if (!purgeRunning && purgeCountdown == null) msg(p, "<red>The Purge belum berjalan.");
+                        else {
+                            stopPurge();
+                            msg(p, "<green>The Purge dihentikan.");
+                        }
+                    }
+                    default -> msg(p, "<gray>/zevent purge [start|stop|open|close|setevent]");
                 }
             }
             case "allow" -> {
@@ -253,7 +287,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
                     case "uhc" -> List.of("start", "stop", "open", "close", "setevent", "mode", "set",
                         "veinmine", "animasi", "timber", "masak", "kill",
                         "kit", "head", "airdrop", "deathmatch");
-                    case "purge" -> List.of("open", "close", "setevent");
+                    case "purge" -> List.of("start", "stop", "open", "close", "setevent");
                     case "allow" -> List.of("staff", "global");
                     case "blacklist" -> List.of("list", "add", "remove");
                     case "menang", "bunuh", "heal", "invsee", "effect" ->
@@ -286,14 +320,21 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
     // ---------- Aksi bersama (menu dan command) ----------
 
     private void leave(Player p) {
-        registered.remove(p.getUniqueId());
+        UUID id = p.getUniqueId();
+        registered.remove(id);
+        purgeKit.remove(id);
+        spectators.remove(id);
+        purgeSpectators.remove(id);
         eliminate(p);
+        eliminatePurge(p);
         restore(p);
     }
 
     private void sendAllHome() {
         stop();
+        stopPurge();
         registered.clear();
+        purgeKit.clear();
         for (Player other : Bukkit.getOnlinePlayers()) restore(other);
     }
 
@@ -433,6 +474,8 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
     private void setArena(Player p, String type, String name) {
         if (mainWorld(p.getWorld())) {
             msg(p, "<red>Lokasi event tidak boleh di world utama.");
+        } else if (type.equals("purge") && (purgeRunning || purgeCountdown != null)) {
+            msg(p, "<red>Stop event dulu.");
         } else {
             if (type.equals("uhc") && !running && countdown == null) saveLobby(p.getLocation());
             else set("arena-" + type, p.getLocation());
@@ -445,7 +488,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
     private void memberMenu(Player p) {
         List<ActionButton> buttons = new ArrayList<>();
         buttons.add(button(on("open-uhc") ? "<green>⚔ Speed UHC (Gabung)" : "<gray>🔒 Speed UHC (Tutup)", (v, a) -> join(p, "uhc")));
-        buttons.add(button(on("open-purge") ? "<red>☠ The Purge (Gabung)" : "<gray>🔒 The Purge (Tutup)", (v, a) -> join(p, "purge")));
+        buttons.add(button(on("open-purge") ? "<red>☠ The Purge (Gabung)" : "<gray>🔒 The Purge (Tutup)", (v, a) -> kitMenu(p)));
         if (hasSession(p)) {
             buttons.add(button("<yellow>⏏ Keluar event", (v, a) -> leave(p)));
         }
@@ -477,6 +520,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
             }),
             toggle(p, "open-uhc", "Pendaftaran", () -> uhcMenu(p)),
             button("<yellow>✦ Fitur ON/OFF", (v, a) -> featureMenu(p)),
+            button("<aqua>☰ Info pendaftaran", (v, a) -> openList(p, "uhc", 0)),
             button("<gold>🎁 Lootdrop", (v, a) -> lootMenu(p)),
             button("<aqua>⌂ Titik tunggu", (v, a) -> lobbyMenu(p)),
             button("<gold>★ Set pemenang", (v, a) -> {
@@ -517,6 +561,12 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
     private void purgeMenu(Player p) {
         if (!admin(p)) return;
         menu(p, "<red><bold>THE PURGE", List.of(
+            button(purgeRunning || purgeCountdown != null ? "<red>■ Stop event" : "<green>▶ Mulai event", (v, a) -> {
+                if (!admin(p)) return;
+                if (purgeRunning || purgeCountdown != null) stopPurge(); else startPurge(p);
+            }),
+            button("<aqua>☰ Info pendaftaran", (v, a) -> openList(p, "purge", 0)),
+            button("<yellow>⚙ Border & waktu", (v, a) -> purgeSettings(p)),
             toggle(p, "open-purge", "Pendaftaran", () -> purgeMenu(p)),
             arenaButton(p, "purge", "The Purge", () -> purgeMenu(p)),
             button("<light_purple>🛡 Proteksi & command", (v, a) -> protectionMenu(p, () -> purgeMenu(p))),
@@ -654,6 +704,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         if (back == null || !back.isWorldLoaded()) back = Bukkit.getWorlds().get(0).getSpawnLocation();
 
         spectators.remove(id);
+        purgeSpectators.remove(id);
         restoring.add(id);
         p.closeInventory();
         p.leaveVehicle();
@@ -685,12 +736,19 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
     // ---------- Jalannya event ----------
 
     private void join(Player p, String type) {
+        join(p, type, null);
+    }
+
+    private void join(Player p, String type, String kit) {
         Location arena = getConfig().getLocation("arena-" + type);
-        if (!on("open-" + type) || (running && type.equals("uhc"))) {
+        if ((type.equals("uhc") ? kickedUhc : kickedPurge).contains(p.getUniqueId())) {
+            msg(p, "<red>kamu di kick dari event ini tunggu event selanjutnya");
+        } else if (!on("open-" + type) || (running && type.equals("uhc"))
+                || (type.equals("purge") && (purgeRunning || purgeCountdown != null))) {
             msg(p, "<red>Event sedang ditutup.");
         } else if (arena == null || !arena.isWorldLoaded()) {
             msg(p, "<red>Lokasi event belum diatur admin.");
-        } else if (alive.contains(p.getUniqueId()) || p.isDead()) {
+        } else if (alive.contains(p.getUniqueId()) || purgeAlive.contains(p.getUniqueId()) || p.isDead()) {
             msg(p, "<red>Kamu sedang dalam event.");
         } else {
             boolean fresh = !hasSession(p);
@@ -710,8 +768,18 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
             clear(p);
             if (type.equals("uhc")) applyLobby();
             p.setGameMode(GameMode.SURVIVAL);
-            if (type.equals("uhc")) registered.add(p.getUniqueId());
-            else registered.remove(p.getUniqueId());
+            UUID id = p.getUniqueId();
+            // Pindah event: hapus jejak di event lain supaya tidak ikut dipulangkan
+            spectators.remove(id);
+            purgeSpectators.remove(id);
+            if (type.equals("uhc")) {
+                registered.add(id);
+                purgeKit.remove(id);
+            } else {
+                registered.remove(id);
+                purgeKit.put(id, kit);
+                giveKit(p, kit);
+            }
             msg(p, "<green>Kamu masuk event. Barang survival disimpan.");
         }
     }
@@ -805,6 +873,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
     }
 
     private void stop() {
+        if (running || countdown != null) kickedUhc.clear();
         if (countdown != null) {
             countdown.cancel();
             countdown = null;
@@ -831,7 +900,8 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
     }
 
     private void tick() {
-        waitingBoard("purge", "<red><bold>THE PURGE");
+        if (purgeRunning) tickPurge();
+        else waitingBoard("purge", "<red><bold>THE PURGE");
         if (!running) {
             waitingBoard("uhc", "<gold><bold>SPEED UHC");
             return;
@@ -1043,6 +1113,8 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
     // Proteksi berlaku untuk peserta dan siapa pun di world arena, kecuali yang sedang bertanding
     private boolean locked(Player p, String key) {
         if (inEvent(p) || !(hasSession(p) || eventWorld(p.getWorld()))) return false;
+        // Petarung Purge boleh pukul, taruh dan pakai block; hancurkan ikut pengaturan
+        if (inPurge(p) && !key.equals("allow-break")) return false;
         boolean staff = admin(p) || p.hasPermission("zuyaevent.staff");
         return !on(staff ? "staff-" + key : key);
     }
@@ -1064,6 +1136,8 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
                 || attacker.equals(victim)) return;
         if (inEvent(attacker) || inEvent(victim)) {
             if (elapsed < pvpSeconds()) e.setCancelled(true);
+        } else if (inPurge(attacker) || inPurge(victim)) {
+            if (!(inPurge(attacker) && inPurge(victim))) e.setCancelled(true);
         } else if (locked(attacker, "allow-hit")) {
             e.setCancelled(true);
         }
@@ -1071,6 +1145,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
 
     @EventHandler(ignoreCancelled = true)
     public void onBreak(BlockBreakEvent e) {
+        if (inPurge(e.getPlayer()) && e.getBlock().getType() == Material.TRIPWIRE) return;
         if (locked(e.getPlayer(), "allow-break")) e.setCancelled(true);
     }
 
@@ -1101,7 +1176,8 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
     @EventHandler
     public void onCommandUse(PlayerCommandPreprocessEvent e) {
         Player p = e.getPlayer();
-        boolean deadSpectator = spectators.contains(p.getUniqueId()) && !p.isDead();
+        boolean deadSpectator = (spectators.contains(p.getUniqueId())
+            || purgeSpectators.contains(p.getUniqueId())) && !p.isDead();
         if (!deadSpectator && (p.hasPermission("zuyaevent.admin")
                 || !(hasSession(p) || eventWorld(p.getWorld())))) return;
         String cmd = e.getMessage().substring(1).split(" ")[0].toLowerCase(Locale.ROOT);
@@ -1145,9 +1221,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         Player p = e.getPlayer();
         if (!hasSession(p) || restoring.contains(p.getUniqueId()) || eventWorld(p.getWorld())) return;
         getServer().getScheduler().runTask(this, () -> {
-            registered.remove(p.getUniqueId());
-            eliminate(p);
-            restore(p);
+            leave(p);
         });
     }
 
@@ -1168,7 +1242,12 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
             spectators.add(e.getEntity().getUniqueId());
             if (on("animasi")) w.strikeLightningEffect(e.getEntity().getLocation());
         }
+        if (inPurge(e.getEntity())) {
+            purgeSpectators.add(e.getEntity().getUniqueId());
+            w.strikeLightningEffect(e.getEntity().getLocation());
+        }
         eliminate(e.getEntity());
+        eliminatePurge(e.getEntity());
     }
 
     @EventHandler
@@ -1191,6 +1270,11 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
             getServer().getScheduler().runTask(this, () -> {
                 if (spectators.contains(p.getUniqueId())) p.setGameMode(GameMode.SPECTATOR);
             });
+        } else if (purgeRunning && purgeSpectators.contains(p.getUniqueId()) && purgeWorld != null) {
+            e.setRespawnLocation(getConfig().getLocation("arena-purge"));
+            getServer().getScheduler().runTask(this, () -> {
+                if (purgeSpectators.contains(p.getUniqueId())) p.setGameMode(GameMode.SPECTATOR);
+            });
         } else {
             getServer().getScheduler().runTask(this, () -> restore(p));
         }
@@ -1199,7 +1283,9 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
     @EventHandler
     public void onQuit(PlayerQuitEvent e) {
         registered.remove(e.getPlayer().getUniqueId());
+        purgeKit.remove(e.getPlayer().getUniqueId());
         eliminate(e.getPlayer());
+        eliminatePurge(e.getPlayer());
     }
 
     @EventHandler
@@ -1613,6 +1699,352 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
             };
             if (cooked != null) drops.set(i, new ItemStack(cooked, drops.get(i).getAmount()));
         }
+    }
+
+    // ---------- Kit The Purge ----------
+
+    private void kitMenu(Player p) {
+        menu(p, "<red><bold>PILIH KIT", List.of(
+            button("<gold>⚒ Kit Mace", (v, a) -> join(p, "purge", "mace")),
+            button("<aqua>⚔ Kit Sword", (v, a) -> join(p, "purge", "sword")),
+            button("<gray>← Kembali", (v, a) -> memberMenu(p))
+        ), 1);
+    }
+
+    private void giveKit(Player p, String kit) {
+        var inv = p.getInventory();
+        boolean mace = "mace".equals(kit);
+        inv.setHelmet(armor(Material.DIAMOND_HELMET));
+        inv.setChestplate(armor(Material.DIAMOND_CHESTPLATE));
+        inv.setLeggings(armor(Material.DIAMOND_LEGGINGS));
+        inv.setBoots(armor(Material.DIAMOND_BOOTS));
+        inv.setItemInOffHand(new ItemStack(Material.SHIELD));
+        ItemStack sword = new ItemStack(Material.DIAMOND_SWORD);
+        sword.addEnchantment(Enchantment.SHARPNESS, 5);
+        sword.addEnchantment(Enchantment.UNBREAKING, 3);
+        if (mace) {
+            inv.addItem(new ItemStack(Material.MACE), sword);
+        } else {
+            sword.addEnchantment(Enchantment.FIRE_ASPECT, 2);
+            inv.addItem(sword, sword.clone());
+        }
+        inv.addItem(new ItemStack(Material.DIAMOND_AXE), new ItemStack(Material.GOLDEN_APPLE, 64),
+            new ItemStack(Material.COOKED_BEEF, 64));
+        if (mace) {
+            inv.addItem(new ItemStack(Material.ENDER_PEARL, 16), new ItemStack(Material.ENDER_PEARL, 16),
+                new ItemStack(Material.WIND_CHARGE, 64));
+        } else {
+            inv.addItem(new ItemStack(Material.BOW), new ItemStack(Material.ARROW, 32));
+        }
+        for (int i = 0; i < 2; i++) inv.addItem(new ItemStack(Material.WATER_BUCKET));
+        for (int i = 0; i < 3; i++) inv.addItem(new ItemStack(Material.STRING, 64));
+        for (PotionType type : List.of(PotionType.STRONG_STRENGTH, PotionType.STRONG_SWIFTNESS, PotionType.FIRE_RESISTANCE)) {
+            for (int i = 0; i < 3; i++) {
+                ItemStack potion = new ItemStack(Material.POTION);
+                potion.editMeta(PotionMeta.class, m -> m.setBasePotionType(type));
+                inv.addItem(potion);
+            }
+        }
+    }
+
+    private static ItemStack armor(Material m) {
+        ItemStack item = new ItemStack(m);
+        item.addEnchantment(Enchantment.PROTECTION, 4);
+        item.addEnchantment(Enchantment.UNBREAKING, 3);
+        return item;
+    }
+
+    // ---------- Jalannya The Purge ----------
+
+    private boolean inPurge(Player p) {
+        return purgeRunning && purgeAlive.contains(p.getUniqueId());
+    }
+
+    private List<Player> purgeReady() {
+        List<Player> players = new ArrayList<>();
+        for (Player p : Bukkit.getOnlinePlayers()) {
+            if (purgeKit.containsKey(p.getUniqueId()) && hasSession(p) && !p.isDead()) players.add(p);
+        }
+        return players;
+    }
+
+    private void startPurge(Player admin) {
+        if (!admin(admin)) return;
+        if (purgeRunning || purgeCountdown != null) {
+            msg(admin, "<red>The Purge sudah berjalan.");
+            return;
+        }
+        Location spot = getConfig().getLocation("arena-purge");
+        if (spot == null || !spot.isWorldLoaded()) {
+            msg(admin, "<red>Set lokasi event The Purge dulu.");
+            return;
+        }
+        if (purgeReady().isEmpty()) {
+            msg(admin, "<red>Belum ada yang gabung lewat /event.");
+            return;
+        }
+        int[] left = {10};
+        purgeCountdown = getServer().getScheduler().runTaskTimer(this, () -> {
+            if (left[0] == 0) {
+                purgeCountdown.cancel();
+                purgeCountdown = null;
+                beginPurge(admin, spot);
+                return;
+            }
+            for (Player p : spot.getWorld().getPlayers()) {
+                title(p, "<red><bold>" + left[0], "<gray>The Purge segera dimulai", Sound.BLOCK_NOTE_BLOCK_PLING);
+            }
+            left[0]--;
+        }, 0L, 20L);
+    }
+
+    private void beginPurge(Player admin, Location arena) {
+        List<Player> players = purgeReady();
+        if (players.isEmpty()) {
+            msg(admin, "<red>Belum ada yang gabung lewat /event.");
+            return;
+        }
+        purgeRunning = true;
+        purgeFinished = false;
+        purgeShrinking = false;
+        purgeDeathmatch = false;
+        purgeElapsed = 0;
+        purgeTotal = players.size();
+        purgeWorld = arena.getWorld();
+        WorldBorder border = purgeWorld.getWorldBorder();
+        purgeOldCenter = border.getCenter();
+        purgeOldSize = border.getSize();
+        purgeOldWarning = border.getWarningDistance();
+        purgeOldDamage = border.getDamageAmount();
+        purgeOldBuffer = border.getDamageBuffer();
+        border.setCenter(arena);
+        border.setSize(Math.max(50, number("purge-border", 400)));
+        border.setWarningDistance(5);
+        border.setDamageBuffer(0);
+        border.setDamageAmount(1);
+        for (Player p : players) {
+            purgeAlive.add(p.getUniqueId());
+            String kit = purgeKit.get(p.getUniqueId());
+            clear(p);
+            p.setGameMode(GameMode.SURVIVAL);
+            giveKit(p, kit);
+            title(p, "<red><bold>THE PURGE!", "<gray>PvP aktif", Sound.EVENT_RAID_HORN);
+        }
+        purgeKit.clear();
+        set("open-purge", false);
+    }
+
+    private void tickPurge() {
+        purgeElapsed++;
+        WorldBorder border = purgeWorld.getWorldBorder();
+        long shrinkAt = (long) (number("purge-shrink-minute", 10) * 60);
+        long deathmatchAt = (long) (number("purge-dm-minute", 20) * 60);
+        double small = Math.max(10, number("purge-dm-size", 60));
+        if (!purgeShrinking && purgeElapsed >= shrinkAt && border.getSize() > small) {
+            purgeShrinking = true;
+            announce(purgeWorld, mm("<red>Border mulai menyusut!"));
+            border.setSize(small, Math.max(1L, deathmatchAt - purgeElapsed));
+        }
+        if (!purgeDeathmatch && purgeElapsed >= deathmatchAt) {
+            purgeDeathmatch = true;
+            border.setSize(Math.min(border.getSize(), small), 5L);
+            Location center = border.getCenter();
+            int range = Math.max(1, (int) small / 2 - 5);
+            ThreadLocalRandom r = ThreadLocalRandom.current();
+            for (UUID id : purgeAlive) {
+                Player p = Bukkit.getPlayer(id);
+                if (p == null || p.isDead()) continue;
+                int x = center.getBlockX() + r.nextInt(-range, range + 1);
+                int z = center.getBlockZ() + r.nextInt(-range, range + 1);
+                p.teleportAsync(new Location(purgeWorld, x + 0.5, purgeWorld.getHighestBlockYAt(x, z) + 1, z + 0.5));
+            }
+            for (Player p : purgeWorld.getPlayers()) {
+                title(p, "<red><bold>DEATHMATCH!", "<gray>Semua ditarik ke tengah", Sound.ENTITY_ENDER_DRAGON_GROWL);
+            }
+        }
+        String name = text("purge-title");
+        Scoreboard board = Bukkit.getScoreboardManager().getNewScoreboard();
+        Objective obj = board.registerNewObjective("purge", Criteria.DUMMY, mm(name.isBlank() ? "<red><bold>THE PURGE" : name));
+        obj.setDisplaySlot(DisplaySlot.SIDEBAR);
+        obj.numberFormat(NumberFormat.blank());
+        line(obj, "a", 3, "<gray>Waktu: <white>" + time(purgeElapsed));
+        line(obj, "b", 2, "<aqua>Lebar border: <white>" + Math.round(border.getSize()));
+        line(obj, "c", 1, "<green>Hidup: <white>" + purgeAlive.size());
+        for (Player p : purgeWorld.getPlayers()) p.setScoreboard(board);
+    }
+
+    private void eliminatePurge(Player p) {
+        if (!purgeAlive.remove(p.getUniqueId()) || !purgeRunning || purgeFinished
+                || purgeTotal < 2 || purgeAlive.size() > 1) return;
+        purgeFinished = true;
+        UUID id = purgeAlive.isEmpty() ? null : purgeAlive.iterator().next();
+        String winner = id == null ? "-" : Bukkit.getOfflinePlayer(id).getName();
+        announce(purgeWorld, mm("<gold><bold>Pemenang The Purge: <white>" + winner));
+        Player champion = id == null ? null : Bukkit.getPlayer(id);
+        if (champion != null) title(champion, "<gold><bold>JUARA!", "<yellow>Kamu pemenang The Purge", Sound.UI_TOAST_CHALLENGE_COMPLETE);
+        purgeEndTask = getServer().getScheduler().runTaskLater(this, this::stopPurge, 100L);
+    }
+
+    private void stopPurge() {
+        if (purgeRunning || purgeCountdown != null) kickedPurge.clear();
+        if (purgeCountdown != null) {
+            purgeCountdown.cancel();
+            purgeCountdown = null;
+        }
+        if (!purgeRunning) return;
+        purgeRunning = false;
+        if (purgeEndTask != null) purgeEndTask.cancel();
+        WorldBorder border = purgeWorld.getWorldBorder();
+        border.setCenter(purgeOldCenter);
+        border.setSize(purgeOldSize);
+        border.setWarningDistance(purgeOldWarning);
+        border.setDamageAmount(purgeOldDamage);
+        border.setDamageBuffer(purgeOldBuffer);
+        List<UUID> players = new ArrayList<>(purgeAlive);
+        players.addAll(purgeSpectators);
+        purgeAlive.clear();
+        purgeSpectators.clear();
+        for (UUID id : players) {
+            Player p = Bukkit.getPlayer(id);
+            if (p != null) restore(p);
+        }
+        purgeWorld.getEntitiesByClass(Item.class).forEach(Item::remove);
+        for (Player p : purgeWorld.getPlayers()) p.setScoreboard(Bukkit.getScoreboardManager().getMainScoreboard());
+    }
+
+    private void purgeSettings(Player p) {
+        if (!admin(p)) return;
+        String[][] fields = {
+            {"purge-border", "Lebar border awal", "400"}, {"purge-dm-size", "Lebar border deathmatch", "60"},
+            {"purge-shrink-minute", "Mulai menyusut (menit ke)", "10"}, {"purge-dm-minute", "Deathmatch (menit ke)", "20"}};
+        List<DialogInput> inputs = new ArrayList<>();
+        for (String[] f : fields) {
+            inputs.add(DialogInput.text(f[0].replace('-', '_'), mm(f[1]))
+                .initial(String.valueOf((int) number(f[0], Double.parseDouble(f[2])))).maxLength(6).build());
+        }
+        show(p, DialogBase.builder(mm("<red><bold>Pengaturan The Purge")).inputs(inputs).build(),
+            DialogType.confirmation(
+                button("<green>Simpan", (v, a) -> {
+                    if (!admin(p)) return;
+                    for (String[] f : fields) {
+                        String value = v.getText(f[0].replace('-', '_'));
+                        if (value != null && value.trim().matches("\\d+")) set(f[0], value.trim());
+                    }
+                    purgeMenu(p);
+                }),
+                button("<gray>Batal", (v, a) -> purgeMenu(p))));
+    }
+
+    // ---------- Chest info pendaftaran ----------
+
+    private static final class Gui implements InventoryHolder {
+        final String type;
+        final Map<Integer, Runnable> actions = new HashMap<>();
+        Inventory inventory;
+
+        Gui(String type) { this.type = type; }
+
+        @Override
+        public Inventory getInventory() { return inventory; }
+    }
+
+    private void openList(Player p, String type, int page) {
+        if (!admin(p)) return;
+        boolean uhc = type.equals("uhc");
+        List<Player> players = new ArrayList<>();
+        for (Player t : Bukkit.getOnlinePlayers()) {
+            UUID id = t.getUniqueId();
+            if (uhc ? registered.contains(id) || participant(t)
+                    : purgeKit.containsKey(id) || purgeAlive.contains(id) || purgeSpectators.contains(id)) players.add(t);
+        }
+        int current = Math.max(0, Math.min(page, (players.size() - 1) / 45));
+        Gui gui = new Gui(type);
+        gui.inventory = Bukkit.createInventory(gui, 54,
+            mm("<dark_gray>" + (uhc ? "Speed UHC" : "The Purge") + ": " + players.size() + " pemain"));
+        for (int i = current * 45, slot = 0; i < players.size() && slot < 45; i++, slot++) {
+            Player t = players.get(i);
+            gui.inventory.setItem(slot, info(t, type));
+            gui.actions.put(slot, () -> openPlayer(p, type, t));
+        }
+        if (current > 0) button(gui, 45, Material.ARROW, "<yellow>Halaman sebelumnya", () -> openList(p, type, current - 1));
+        button(gui, 49, Material.BARRIER, "<gray>← Kembali", () -> {
+            p.closeInventory();
+            if (uhc) uhcMenu(p); else purgeMenu(p);
+        });
+        button(gui, 50, Material.CLOCK, "<aqua>Muat ulang", () -> openList(p, type, current));
+        if ((current + 1) * 45 < players.size()) button(gui, 53, Material.ARROW, "<yellow>Halaman berikutnya", () -> openList(p, type, current + 1));
+        p.openInventory(gui.inventory);
+    }
+
+    private void openPlayer(Player p, String type, Player target) {
+        if (!admin(p)) return;
+        Gui gui = new Gui(type);
+        gui.inventory = Bukkit.createInventory(gui, 27, mm("<dark_gray>Atur " + target.getName()));
+        gui.inventory.setItem(4, info(target, type));
+        button(gui, 11, Material.OAK_DOOR, "<yellow>Keluarkan <gray>(boleh gabung lagi)", () -> remove(p, target, type, false));
+        button(gui, 15, Material.IRON_AXE, "<red>Kick <gray>(tunggu event berikutnya)", () -> remove(p, target, type, true));
+        button(gui, 22, Material.BARRIER, "<gray>← Kembali", () -> openList(p, type, 0));
+        p.openInventory(gui.inventory);
+    }
+
+    private void remove(Player admin, Player target, String type, boolean kick) {
+        if (!target.isOnline()) {
+            msg(admin, "<red>Player sudah offline.");
+        } else {
+            if (kick) (type.equals("uhc") ? kickedUhc : kickedPurge).add(target.getUniqueId());
+            UUID id = target.getUniqueId();
+            boolean here = type.equals("uhc") ? registered.contains(id) || participant(target)
+                : purgeKit.containsKey(id) || purgeAlive.contains(id) || purgeSpectators.contains(id);
+            if (here) {
+                leave(target);
+                msg(target, kick ? "<red>Kamu di kick dari event ini." : "<yellow>Kamu dikeluarkan dari event.");
+            }
+            msg(admin, "<green>" + target.getName() + (kick ? " di-kick." : " dikeluarkan."));
+        }
+        openList(admin, type, 0);
+    }
+
+    private ItemStack info(Player t, String type) {
+        UUID id = t.getUniqueId();
+        boolean uhc = type.equals("uhc");
+        String status = (uhc ? alive : purgeAlive).contains(id) ? "<green>Bertanding"
+            : (uhc ? spectators : purgeSpectators).contains(id) ? "<red>Mati (penonton)" : "<yellow>Menunggu";
+        Location l = t.getLocation();
+        List<String> lore = new ArrayList<>(List.of("<gray>Status: " + status,
+            "<gray>Darah: <white>" + (int) Math.ceil(t.getHealth()),
+            "<gray>Makanan: <white>" + t.getFoodLevel(),
+            "<gray>Ping: <white>" + t.getPing() + " ms",
+            "<gray>Posisi: <white>" + l.getBlockX() + " " + l.getBlockY() + " " + l.getBlockZ()));
+        if (!uhc && purgeKit.containsKey(id)) lore.add("<gray>Kit: <white>" + purgeKit.get(id));
+        ItemStack head = new ItemStack(Material.PLAYER_HEAD);
+        head.editMeta(SkullMeta.class, meta -> {
+            meta.setOwningPlayer(t);
+            meta.displayName(mm("<!italic><white>" + t.getName()));
+            meta.lore(lore.stream().map(x -> mm("<!italic>" + x)).toList());
+        });
+        return head;
+    }
+
+    private void button(Gui gui, int slot, Material icon, String name, Runnable action) {
+        ItemStack item = new ItemStack(icon);
+        item.editMeta(meta -> meta.displayName(mm("<!italic>" + name)));
+        gui.inventory.setItem(slot, item);
+        gui.actions.put(slot, action);
+    }
+
+    @EventHandler
+    public void onGuiClick(InventoryClickEvent e) {
+        if (!(e.getView().getTopInventory().getHolder() instanceof Gui gui)) return;
+        e.setCancelled(true);
+        if (!(e.getWhoClicked() instanceof Player p) || !admin(p)) return;
+        Runnable action = gui.actions.get(e.getRawSlot());
+        // Buka/tutup inventory harus di tick berikutnya
+        if (action != null) getServer().getScheduler().runTask(this, action);
+    }
+
+    @EventHandler
+    public void onGuiDrag(InventoryDragEvent e) {
+        if (e.getView().getTopInventory().getHolder() instanceof Gui) e.setCancelled(true);
     }
 
     // ---------- Animasi ----------
