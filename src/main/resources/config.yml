@@ -18,3 +18,11 @@ purge-border: 400
 purge-dm-size: 60
 purge-shrink-minute: 10
 purge-dm-minute: 20
+purge-kit: mace
+purge-veinmine: true
+purge-timber: true
+purge-masak: false
+purge-head: true
+purge-kill: true
+purge-animasi: true
+purge-airdrop: true
