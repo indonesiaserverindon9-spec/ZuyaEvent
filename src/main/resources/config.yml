@@ -14,3 +14,7 @@ allow-hit: false
 allow-break: false
 allow-place: false
 allow-use: false
+purge-border: 400
+purge-dm-size: 60
+purge-shrink-minute: 10
+purge-dm-minute: 20
