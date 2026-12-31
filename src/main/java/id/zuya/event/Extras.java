@@ -1,17 +1,33 @@
 package id.zuya.event;
 
+import io.papermc.paper.datacomponent.item.ResolvableProfile;
 import io.papermc.paper.dialog.Dialog;
 import io.papermc.paper.registry.data.dialog.ActionButton;
 import io.papermc.paper.registry.data.dialog.DialogBase;
 import io.papermc.paper.registry.data.dialog.action.DialogAction;
 import io.papermc.paper.registry.data.dialog.type.DialogType;
+import io.papermc.paper.scoreboard.numbers.NumberFormat;
+import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickCallback;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.kyori.adventure.title.Title;
 import org.bukkit.*;
 import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.entity.ArmorStand;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.Firework;
+import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.Mannequin;
 import org.bukkit.entity.Player;
+import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.inventory.EntityEquipment;
+import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.InventoryHolder;
+import org.bukkit.inventory.meta.FireworkMeta;
+import org.bukkit.inventory.meta.SkullMeta;
+import org.bukkit.scoreboard.*;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
@@ -40,6 +56,12 @@ final class Extras implements Listener {
     private final Map<Boolean, BukkitTask> cameras = new HashMap<>();
     private final Map<UUID, Long> shield = new HashMap<>();
     private final Map<UUID, Hit> hits = new HashMap<>();
+    private final Map<Boolean, BukkitTask> intros = new HashMap<>();
+    private final Map<Boolean, Map<UUID, Location>> introBack = new HashMap<>();
+    private final Map<Boolean, List<Entity>> figures = new HashMap<>();
+    // Tim The Purge: ketua -> anggota (termasuk ketua)
+    private final Map<UUID, Set<UUID>> purgeTeams = new LinkedHashMap<>();
+    private final Set<UUID> approved = new HashSet<>();
     private final File statsFile;
     private final YamlConfiguration stats;
 
@@ -59,24 +81,42 @@ final class Extras implements Listener {
         Collections.shuffle(order);
         Set<UUID> roster = new HashSet<>();
         Map<UUID, Integer> team = new HashMap<>();
-        int size = Math.max(1, num("team-size", 1));
-        // minimal dua tim supaya event bisa punya pemenang
-        int count = size == 1 ? order.size() : Math.max(2, (order.size() + size - 1) / size);
+        int size = Math.max(1, Math.min(5, num("team-size", 1)));
+        if (purge) {
+            int next = 0;
+            Set<UUID> online = new HashSet<>();
+            order.forEach(p -> online.add(p.getUniqueId()));
+            for (UUID leader : approved) {
+                for (UUID member : purgeTeams.getOrDefault(leader, Set.of())) {
+                    if (online.contains(member)) team.put(member, next);
+                }
+                next++;
+            }
+            for (Player p : order) {
+                if (!team.containsKey(p.getUniqueId())) team.put(p.getUniqueId(), next++);
+            }
+            if (order.size() > 1 && new HashSet<>(team.values()).size() < 2) {
+                for (Player p : order) team.put(p.getUniqueId(), next++);
+                Bukkit.broadcast(mm("<red>Hanya ada satu tim, semua main solo."));
+            }
+        } else {
+            // minimal dua tim supaya event bisa punya pemenang
+            int count = size == 1 ? order.size() : Math.max(2, (order.size() + size - 1) / size);
+            for (int i = 0; i < order.size(); i++) team.put(order.get(i).getUniqueId(), i % count);
+        }
         Map<Integer, Location> spots = new HashMap<>();
         boolean spread = flag(purge ? "purge-spread" : "spread", true);
         long until = System.currentTimeMillis() + num("protect-seconds", 30) * 1000L;
 
-        for (int i = 0; i < order.size(); i++) {
-            Player p = order.get(i);
-            int t = i % count;
+        for (Player p : order) {
+            int t = team.get(p.getUniqueId());
             roster.add(p.getUniqueId());
-            team.put(p.getUniqueId(), t);
             shield.put(p.getUniqueId(), until);
             p.teleportAsync(spread ? spots.computeIfAbsent(t, k -> randomSpot(arena)) : arena);
         }
         rosters.put(purge, roster);
         teams.put(purge, team);
-        if (size > 1) {
+        if (hasTeams(purge)) {
             for (Player p : order) {
                 p.sendMessage(mm("<aqua>Tim kamu: <white>" + names(purge, p.getUniqueId())));
             }
@@ -203,69 +243,229 @@ final class Extras implements Listener {
         }
     }
 
-    // ---------- Pemenang dan kamera sinematik ----------
+    // ---------- Warna tim: hijau teman, merah musuh ----------
 
-    long endDelay() { return flag("cinematic", true) ? 170L : 100L; }
+    private boolean hasTeams(boolean purge) {
+        Map<UUID, Integer> team = teams.getOrDefault(purge, Map.of());
+        return new HashSet<>(team.values()).size() < team.size();
+    }
 
-    void win(boolean purge, World w, UUID id) {
-        if (id == null) return;
+    void board(boolean purge, Player viewer, Scoreboard shared) {
+        Objective source = shared.getObjective(DisplaySlot.SIDEBAR);
+        if (!hasTeams(purge) || source == null) {
+            viewer.setScoreboard(shared);
+            return;
+        }
+        Scoreboard own = Bukkit.getScoreboardManager().getNewScoreboard();
+        Objective copy = own.registerNewObjective(source.getName(), Criteria.DUMMY, source.displayName());
+        copy.setDisplaySlot(DisplaySlot.SIDEBAR);
+        copy.numberFormat(NumberFormat.blank());
+        for (String entry : shared.getEntries()) {
+            Score from = source.getScore(entry);
+            if (!from.isScoreSet()) continue;
+            Score to = copy.getScore(entry);
+            to.setScore(from.getScore());
+            to.customName(from.customName());
+        }
+        Team ally = own.registerNewTeam("ally");
+        Team foe = own.registerNewTeam("foe");
+        ally.color(NamedTextColor.GREEN);
+        foe.color(NamedTextColor.RED);
+        Map<UUID, Integer> team = teams.getOrDefault(purge, Map.of());
+        Integer mine = team.get(viewer.getUniqueId());
+        team.forEach((id, n) -> {
+            String name = Bukkit.getOfflinePlayer(id).getName();
+            if (name != null) (n.equals(mine) ? ally : foe).addEntry(name);
+        });
+        viewer.setScoreboard(own);
+    }
+
+    // ---------- Kamera hitung mundur ----------
+
+    void intro(boolean purge, Location center, List<Player> players) {
+        endIntro(purge);
+        if (!flag("cinematic", true)) return;
+        Map<UUID, Location> back = new HashMap<>();
+        for (Player p : players) {
+            if (p.isDead() || !p.getWorld().equals(center.getWorld())) continue;
+            back.put(p.getUniqueId(), p.getLocation());
+            p.setGameMode(GameMode.SPECTATOR);
+        }
+        introBack.put(purge, back);
+        double border = plugin.getConfig().getDouble(purge ? "purge-border" : "border-size", 400);
+        double radius = Math.max(12, Math.min(40, border / 4));
+        int top = center.getWorld().getEnvironment() == World.Environment.NETHER
+            ? center.getBlockY() + 5 : center.getWorld().getHighestBlockYAt(center) + 25;
+        Location focus = center.clone();
+        int[] tick = {0};
+        intros.put(purge, Bukkit.getScheduler().runTaskTimer(plugin, () -> {
+            double angle = tick[0]++ * Math.PI * 2 / 200;
+            Location eye = focus.clone().add(Math.cos(angle) * radius, 0, Math.sin(angle) * radius);
+            eye.setY(top);
+            eye.setDirection(focus.toVector().subtract(eye.toVector()));
+            for (UUID id : back.keySet()) {
+                Player p = watcher(id);
+                if (p != null) p.teleport(eye);
+            }
+        }, 1L, 1L));
+    }
+
+    private Player watcher(UUID id) {
+        Player p = Bukkit.getPlayer(id);
+        return p != null && !p.isDead() && plugin.hasSession(p) && p.getGameMode() == GameMode.SPECTATOR ? p : null;
+    }
+
+    void endIntro(boolean purge) {
+        BukkitTask task = intros.remove(purge);
+        if (task != null) task.cancel();
+        Map<UUID, Location> back = introBack.remove(purge);
+        if (back == null) return;
+        back.forEach((id, location) -> {
+            Player p = watcher(id);
+            if (p != null) {
+                p.teleport(location);
+                p.setGameMode(GameMode.SURVIVAL);
+            }
+        });
+    }
+
+    // ---------- Kamera pemenang ----------
+
+    long endDelay() { return flag("cinematic", true) ? 190L : 100L; }
+
+    // true jika kamera sinematik dijalankan
+    boolean win(boolean purge, World w, UUID id) {
+        if (id == null) return false;
         Map<UUID, Integer> team = teams.getOrDefault(purge, Map.of());
         Integer t = team.get(id);
-        Set<UUID> winners = new HashSet<>(Set.of(id));
-        team.forEach((member, n) -> { if (n.equals(t)) winners.add(member); });
+        List<UUID> winners = new ArrayList<>(List.of(id));
+        team.forEach((member, n) -> { if (n.equals(t) && !member.equals(id)) winners.add(member); });
         winners.forEach(member -> add(member, "wins"));
+        // ketua di tengah barisan
+        if (purge) {
+            for (UUID leader : approved) {
+                if (winners.remove(leader)) winners.add(0, leader);
+            }
+        }
         String label = names(purge, id);
         if (winners.size() > 1) {
             for (Player p : w.getPlayers()) p.sendMessage(mm("<gold>Tim pemenang: <white>" + label));
         }
+        if (!flag("cinematic", true)) return false;
 
-        Player star = Bukkit.getPlayer(id);
-        if (!flag("cinematic", true) || star == null || star.isDead() || !star.getWorld().equals(w)) return;
-        List<Player> viewers = new ArrayList<>();
-        for (UUID member : rosters.getOrDefault(purge, Set.of())) {
-            Player p = Bukkit.getPlayer(member);
-            if (p != null && !winners.contains(member) && !p.isDead() && p.getWorld().equals(w)) viewers.add(p);
-        }
-        for (UUID member : winners) {
-            Player p = Bukkit.getPlayer(member);
-            if (p != null) {
-                p.addPotionEffect(new PotionEffect(PotionEffectType.GLOWING, 160, 0));
-                shield.put(member, System.currentTimeMillis() + 15_000);
+        Player lead = Bukkit.getPlayer(winners.get(0));
+        Player last = Bukkit.getPlayer(id);
+        Player anchor = lead != null && !lead.isDead() && lead.getGameMode() != GameMode.SPECTATOR
+            && lead.getWorld().equals(w) ? lead : last;
+        if (anchor == null || anchor.isDead() || !anchor.getWorld().equals(w)) return false;
+        Location center = anchor.getLocation();
+        center.setPitch(0);
+        stopCamera(purge);
+
+        List<Entity> spawned = new ArrayList<>();
+        Map<Entity, Location> ghosts = new HashMap<>();
+        double[] offsets = {0, -1.6, 1.6, -3.2, 3.2};
+        for (int i = 0; i < winners.size(); i++) {
+            Player member = Bukkit.getPlayer(winners.get(i));
+            if (member == null) continue;
+            boolean living = !member.isDead() && member.getGameMode() != GameMode.SPECTATOR;
+            Location at = center.clone().add(offsets[i % offsets.length], living ? 0 : 1.4, 0);
+            for (boolean bedrock : new boolean[] {false, true}) {
+                Entity figure = figure(at, member, living, bedrock);
+                spawned.add(figure);
+                if (!living) ghosts.put(figure, at);
+                for (Player viewer : w.getPlayers()) {
+                    // UUID Floodgate (Bedrock) selalu berawalan nol
+                    if ((viewer.getUniqueId().getMostSignificantBits() == 0) == bedrock) viewer.showEntity(plugin, figure);
+                }
             }
         }
-        for (Player p : viewers) {
+        figures.put(purge, spawned);
+
+        List<UUID> viewers = new ArrayList<>();
+        for (UUID member : rosters.getOrDefault(purge, Set.of())) {
+            Player p = Bukkit.getPlayer(member);
+            if (p == null || p.isDead() || !p.getWorld().equals(w)) continue;
+            viewers.add(member);
             p.setGameMode(GameMode.SPECTATOR);
-            p.showTitle(Title.title(mm("<gradient:#ffd700:#ff8c00><bold>" + star.getName()), mm("<yellow>PEMENANG"),
-                Title.Times.times(Duration.ofMillis(800), Duration.ofSeconds(5), Duration.ofSeconds(1))));
+            p.showTitle(Title.title(mm("<gradient:#ffd700:#ff8c00><bold>PEMENANG"), mm("<white>" + label),
+                Title.Times.times(Duration.ofMillis(800), Duration.ofSeconds(6), Duration.ofSeconds(1))));
             p.playSound(p.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 1f, 1f);
         }
 
-        Location center = star.getLocation();
         int[] tick = {0};
-        stopCamera(purge);
         cameras.put(purge, Bukkit.getScheduler().runTaskTimer(plugin, () -> {
-            if (tick[0]++ >= 150) {
+            int now = tick[0]++;
+            if (now >= 180) {
                 stopCamera(purge);
                 return;
             }
-            // satu putaran sambil mendekat pelan
-            double angle = tick[0] * Math.PI * 2 / 150;
-            double distance = 7 - 3.0 * tick[0] / 150;
-            Location focus = (star.isOnline() && star.getWorld().equals(w) ? star.getLocation() : center).clone().add(0, 1.4, 0);
-            Location eye = focus.clone().add(Math.cos(angle) * distance, 2, Math.sin(angle) * distance);
+            double angle = now * Math.PI * 2 / 180;
+            double distance = 8 - 3.0 * now / 180;
+            Location focus = center.clone().add(0, 1.4, 0);
+            Location eye = focus.clone().add(Math.cos(angle) * distance, 1.8, Math.sin(angle) * distance);
             eye.setDirection(focus.toVector().subtract(eye.toVector()));
-            for (Player p : viewers) {
-                if (p.isOnline() && p.getGameMode() == GameMode.SPECTATOR && p.getWorld().equals(w)) p.teleport(eye);
+            for (UUID viewer : viewers) {
+                Player p = watcher(viewer);
+                if (p != null) p.teleport(eye);
+            }
+            ghosts.forEach((ghost, base) -> {
+                Location float_ = base.clone().add(0, Math.sin(now / 8.0) * 0.25, 0);
+                ghost.teleport(float_);
+                if (now % 4 == 0) w.spawnParticle(Particle.SOUL, float_.clone().add(0, 0.8, 0), 3, 0.3, 0.5, 0.3, 0.01);
+            });
+            if (now % 30 == 0) {
+                w.spawn(center.clone().add(0, 3, 0), Firework.class, f -> {
+                    FireworkMeta meta = f.getFireworkMeta();
+                    meta.addEffect(FireworkEffect.builder().with(FireworkEffect.Type.STAR)
+                        .withColor(Color.YELLOW, Color.ORANGE).trail(true).build());
+                    meta.setPower(1);
+                    f.setFireworkMeta(meta);
+                });
             }
         }, 1L, 1L));
+        return true;
+    }
+
+    // Java melihat mannequin, Bedrock melihat armor stand berkepala pemain
+    private Entity figure(Location at, Player member, boolean living, boolean bedrock) {
+        Class<? extends LivingEntity> type = bedrock ? ArmorStand.class : Mannequin.class;
+        return at.getWorld().spawn(at, type, e -> {
+            e.setVisibleByDefault(false);
+            e.setPersistent(false);
+            e.setInvulnerable(true);
+            e.setGravity(false);
+            e.customName(mm(living ? "<green><bold>" + member.getName() : "<gray>☠ " + member.getName()));
+            e.setCustomNameVisible(true);
+            if (e instanceof Mannequin m) {
+                m.setProfile(ResolvableProfile.resolvableProfile(member.getPlayerProfile()));
+                m.setImmovable(true);
+                m.setDescription(null);
+            }
+            EntityEquipment gear = e.getEquipment();
+            if (living) {
+                gear.setArmorContents(member.getInventory().getArmorContents());
+                gear.setItemInMainHand(member.getInventory().getItemInMainHand());
+            }
+            if (e instanceof ArmorStand stand) {
+                stand.setArms(true);
+                stand.setBasePlate(false);
+                ItemStack head = new ItemStack(Material.PLAYER_HEAD);
+                head.editMeta(SkullMeta.class, meta -> meta.setOwningPlayer(member));
+                gear.setHelmet(head);
+            }
+        });
     }
 
     private void stopCamera(boolean purge) {
         BukkitTask task = cameras.remove(purge);
         if (task != null) task.cancel();
+        List<Entity> old = figures.remove(purge);
+        if (old != null) old.forEach(Entity::remove);
     }
 
     void end(boolean purge) {
+        endIntro(purge);
         stopCamera(purge);
         rosters.getOrDefault(purge, Set.of()).forEach(id -> {
             shield.remove(id);
@@ -273,6 +473,147 @@ final class Extras implements Listener {
         });
         rosters.remove(purge);
         teams.remove(purge);
+        if (purge) {
+            purgeTeams.clear();
+            approved.clear();
+        }
+    }
+
+    // ---------- Daftar tim The Purge ----------
+
+    private static final class TeamGui implements InventoryHolder {
+        private final UUID leader;
+        private final Set<UUID> picked = new LinkedHashSet<>();
+        private final Map<Integer, UUID> slots = new HashMap<>();
+        private Inventory inventory;
+
+        private TeamGui(UUID leader) { this.leader = leader; }
+
+        @Override
+        public Inventory getInventory() { return inventory; }
+    }
+
+    void purgeChoice(Player p) {
+        show(p, "<red><bold>THE PURGE", List.of(
+            button("<green>⚔ Gabung arena", () -> plugin.join(p, "purge")),
+            button("<aqua>👥 Daftar tim (ketua)", () -> openTeam(p))
+        ));
+    }
+
+    private UUID teamOf(UUID member) {
+        return purgeTeams.entrySet().stream().filter(e -> e.getValue().contains(member))
+            .map(Map.Entry::getKey).findFirst().orElse(null);
+    }
+
+    private void openTeam(Player p) {
+        UUID current = teamOf(p.getUniqueId());
+        if (current != null && !current.equals(p.getUniqueId())) {
+            p.sendMessage(mm("<red>Kamu sudah jadi anggota tim lain."));
+            return;
+        }
+        TeamGui gui = new TeamGui(p.getUniqueId());
+        gui.picked.addAll(purgeTeams.getOrDefault(p.getUniqueId(), Set.of()));
+        gui.picked.remove(p.getUniqueId());
+        gui.inventory = Bukkit.createInventory(gui, 54, mm("Pilih anggota tim"));
+        draw(gui);
+        p.openInventory(gui.inventory);
+    }
+
+    private void draw(TeamGui gui) {
+        gui.inventory.clear();
+        gui.slots.clear();
+        int slot = 0;
+        for (Player other : Bukkit.getOnlinePlayers()) {
+            if (other.getUniqueId().equals(gui.leader) || slot >= 45) continue;
+            UUID owner = teamOf(other.getUniqueId());
+            boolean taken = owner != null && !owner.equals(gui.leader);
+            boolean picked = gui.picked.contains(other.getUniqueId());
+            ItemStack head = new ItemStack(Material.PLAYER_HEAD);
+            head.editMeta(SkullMeta.class, meta -> {
+                meta.setOwningPlayer(other);
+                meta.displayName(mm((taken ? "<red>" : picked ? "<green>✔ " : "<white>") + other.getName()));
+            });
+            gui.slots.put(slot, other.getUniqueId());
+            gui.inventory.setItem(slot++, head);
+        }
+        ItemStack send = new ItemStack(Material.LIME_CONCRETE);
+        send.editMeta(meta -> meta.displayName(mm("<green>Kirim tim (" + (gui.picked.size() + 1) + "/" + num("team-max", 5) + ")")));
+        gui.inventory.setItem(49, send);
+    }
+
+    @EventHandler
+    public void onTeamClick(InventoryClickEvent e) {
+        if (!(e.getView().getTopInventory().getHolder() instanceof TeamGui gui)) return;
+        e.setCancelled(true);
+        if (!(e.getWhoClicked() instanceof Player p) || !p.getUniqueId().equals(gui.leader)) return;
+        UUID target = gui.slots.get(e.getRawSlot());
+        if (target != null) {
+            UUID owner = teamOf(target);
+            if (owner != null && !owner.equals(gui.leader)) return;
+            if (!gui.picked.remove(target)) {
+                if (gui.picked.size() + 1 >= num("team-max", 5)) return;
+                gui.picked.add(target);
+            }
+            draw(gui);
+        } else if (e.getRawSlot() == 49) {
+            Bukkit.getScheduler().runTask(plugin, () -> {
+                p.closeInventory();
+                submit(p, gui.picked);
+            });
+        }
+    }
+
+    @EventHandler
+    public void onTeamDrag(InventoryDragEvent e) {
+        if (e.getView().getTopInventory().getHolder() instanceof TeamGui) e.setCancelled(true);
+    }
+
+    private void submit(Player leader, Set<UUID> picked) {
+        if (rosters.containsKey(true) || intros.containsKey(true)) {
+            leader.sendMessage(mm("<red>The Purge sudah dimulai."));
+            return;
+        }
+        Set<UUID> members = new LinkedHashSet<>();
+        members.add(leader.getUniqueId());
+        for (UUID id : picked) {
+            UUID owner = teamOf(id);
+            if (owner == null || owner.equals(leader.getUniqueId())) members.add(id);
+        }
+        if (members.size() < 2) {
+            leader.sendMessage(mm("<red>Pilih minimal satu anggota."));
+            return;
+        }
+        purgeTeams.put(leader.getUniqueId(), members);
+        approved.remove(leader.getUniqueId());
+        for (UUID id : members) {
+            Player p = Bukkit.getPlayer(id);
+            if (p != null) p.sendMessage(mm("<aqua>Kamu didaftarkan ke tim " + leader.getName()
+                + ". Tunggu admin, lalu gabung lewat /event."));
+        }
+        for (Player admin : Bukkit.getOnlinePlayers()) {
+            if (admin.hasPermission("zuyaevent.admin")) admin.sendMessage(mm("<yellow>Tim baru menunggu: " + leader.getName()));
+        }
+    }
+
+    private void reviewTeams(Player p) {
+        if (!p.hasPermission("zuyaevent.admin")) return;
+        List<ActionButton> buttons = new ArrayList<>();
+        purgeTeams.forEach((leader, members) -> {
+            String name = Bukkit.getOfflinePlayer(leader).getName();
+            List<String> all = members.stream().map(id -> String.valueOf(Bukkit.getOfflinePlayer(id).getName())).toList();
+            p.sendMessage(mm("<gray>Tim " + name + ": <white>" + String.join(", ", all)));
+            buttons.add(button((approved.contains(leader) ? "<green>✔ Diterima: " : "<yellow>Terima: ") + name, () -> {
+                if (purgeTeams.containsKey(leader)) approved.add(leader);
+                reviewTeams(p);
+            }));
+            buttons.add(button("<red>✖ Tolak: " + name, () -> {
+                purgeTeams.remove(leader);
+                approved.remove(leader);
+                reviewTeams(p);
+            }));
+        });
+        buttons.add(button("<gray>← Kembali", () -> menu(p)));
+        show(p, "<aqua><bold>TIM THE PURGE", buttons);
     }
 
     // ---------- Menu ----------
@@ -280,15 +621,19 @@ final class Extras implements Listener {
     void menu(Player p) {
         if (!p.hasPermission("zuyaevent.admin")) return;
         int size = num("team-size", 1);
+        int max = num("team-max", 5);
         int protect = num("protect-seconds", 30);
         show(p, "<light_purple><bold>FITUR EKSTRA", List.of(
-            button("Tim: <aqua>" + (size == 1 ? "Solo" : size == 2 ? "Duo" : "Trio"), () -> cycle(p, "team-size", size % 3 + 1)),
+            button("Tim UHC: <aqua>" + (size == 1 ? "Solo" : size == 2 ? "Duo" : size == 3 ? "Trio" : size + " orang"),
+                () -> cycle(p, "team-size", size % 5 + 1)),
+            button("Maks tim Purge: <aqua>" + max, () -> cycle(p, "team-max", max >= 5 ? 2 : max + 1)),
+            button("<aqua>👥 Persetujuan tim Purge", () -> reviewTeams(p)),
             toggle(p, "friendly-fire", "Friendly fire", false),
             toggle(p, "combat-log", "Combat log", true),
             button("Kebal awal: <aqua>" + protect + " dtk", () -> cycle(p, "protect-seconds", protect >= 60 ? 0 : protect + 15)),
             button("Purge: <aqua>" + (flag("purge-spread", true) ? "Sebar" : "Satu titik"),
                 () -> cycle(p, "purge-spread", !flag("purge-spread", true))),
-            toggle(p, "cinematic", "Kamera pemenang", true),
+            toggle(p, "cinematic", "Kamera sinematik", true),
             button("<gray>← Kembali", () -> plugin.adminMenu(p))
         ));
     }

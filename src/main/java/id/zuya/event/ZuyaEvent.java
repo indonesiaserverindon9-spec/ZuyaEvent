@@ -520,7 +520,10 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
     private void memberMenu(Player p) {
         List<ActionButton> buttons = new ArrayList<>();
         buttons.add(button(on("open-uhc") ? "<green>⚔ Speed UHC (Gabung)" : "<gray>🔒 Speed UHC (Tutup)", (v, a) -> join(p, "uhc")));
-        buttons.add(button(on("open-purge") ? "<red>☠ The Purge (Gabung)" : "<gray>🔒 The Purge (Tutup)", (v, a) -> join(p, "purge")));
+        buttons.add(button(on("open-purge") ? "<red>☠ The Purge (Gabung)" : "<gray>🔒 The Purge (Tutup)", (v, a) -> {
+            if (on("open-purge")) extras.purgeChoice(p);
+            else join(p, "purge");
+        }));
         if (hasSession(p)) {
             buttons.add(button("<yellow>⏏ Keluar event", (v, a) -> leave(p)));
         }
@@ -801,7 +804,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
 
     // ---------- Jalannya event ----------
 
-    private void join(Player p, String type) {
+    void join(Player p, String type) {
         join(p, type, null);
     }
 
@@ -863,10 +866,13 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
             return;
         }
         int[] left = {10};
+        extras.intro(false, spot, Bukkit.getOnlinePlayers().stream()
+            .filter(p -> registered.contains(p.getUniqueId()) && hasSession(p)).map(p -> (Player) p).toList());
         countdown = getServer().getScheduler().runTaskTimer(this, () -> {
             if (left[0] == 0) {
                 countdown.cancel();
                 countdown = null;
+                extras.endIntro(false);
                 begin(admin);
                 return;
             }
@@ -938,6 +944,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         if (countdown != null) {
             countdown.cancel();
             countdown = null;
+            extras.endIntro(false);
         }
         if (!running) return;
         running = false;
@@ -1001,7 +1008,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         line(obj, "c", 2, "<aqua>Radius border: <white>" + Math.round(border.getSize() / 2));
         line(obj, "d", 1, "<green>Hidup: <white>" + alive.size());
         if (on("kill")) line(obj, "e", 0, "<gold>Top kill: <white>" + topKill(kills));
-        for (Player p : world.getPlayers()) p.setScoreboard(board);
+        for (Player p : world.getPlayers()) extras.board(false, p, board);
     }
 
     // Pesan hanya untuk pemain di world arena
@@ -1033,8 +1040,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         String winner = id == null ? "-" : Bukkit.getOfflinePlayer(id).getName();
         announce(world, mm("<gold><bold>Pemenang Speed UHC: <white>" + winner));
         if (on("kill")) announce(world, mm("<gold>Top kill: <white>" + topKill(kills)));
-        if (id != null) celebrate(Bukkit.getPlayer(id));
-        extras.win(false, world, id);
+        if (!extras.win(false, world, id) && id != null) celebrate(Bukkit.getPlayer(id));
         endTask = getServer().getScheduler().runTaskLater(this, this::stop, extras.endDelay());
     }
 
@@ -1970,10 +1976,12 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
             return;
         }
         int[] left = {10};
+        extras.intro(true, spot, purgeReady());
         purgeCountdown = getServer().getScheduler().runTaskTimer(this, () -> {
             if (left[0] == 0) {
                 purgeCountdown.cancel();
                 purgeCountdown = null;
+                extras.endIntro(true);
                 beginPurge(admin, spot);
                 return;
             }
@@ -2061,7 +2069,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         line(obj, "b", 2, "<aqua>Lebar border: <white>" + Math.round(border.getSize()));
         line(obj, "c", 1, "<green>Hidup: <white>" + purgeAlive.size());
         if (on("purge-kill")) line(obj, "d", 0, "<gold>Top kill: <white>" + topKill(purgeKills));
-        for (Player p : purgeWorld.getPlayers()) p.setScoreboard(board);
+        for (Player p : purgeWorld.getPlayers()) extras.board(true, p, board);
     }
 
     private void eliminatePurge(Player p) {
@@ -2080,11 +2088,10 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         announce(purgeWorld, mm("<gold><bold>Pemenang The Purge: <white>" + winner));
         if (on("purge-kill")) announce(purgeWorld, mm("<gold>Top kill: <white>" + topKill(purgeKills)));
         Player champion = id == null ? null : Bukkit.getPlayer(id);
-        if (champion != null) {
+        if (!extras.win(true, purgeWorld, id) && champion != null) {
             title(champion, "<gold><bold>JUARA!", "<yellow>Kamu pemenang The Purge", Sound.UI_TOAST_CHALLENGE_COMPLETE);
             if (on("purge-animasi")) fireworks(champion, purgeWorld, () -> purgeRunning);
         }
-        extras.win(true, purgeWorld, id);
         purgeEndTask = getServer().getScheduler().runTaskLater(this, this::stopPurge, extras.endDelay());
     }
 
@@ -2093,6 +2100,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         if (purgeCountdown != null) {
             purgeCountdown.cancel();
             purgeCountdown = null;
+            extras.endIntro(true);
         }
         if (!purgeRunning) return;
         purgeRunning = false;
