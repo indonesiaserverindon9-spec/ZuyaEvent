@@ -93,6 +93,10 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
     // Pemain yang di-kick, berlaku sampai event itu selesai
     private final Set<UUID> kickedUhc = new HashSet<>();
     private final Set<UUID> kickedPurge = new HashSet<>();
+    // Yang di-unkick selagi offline, dikabari saat masuk server
+    private final Set<UUID> unkickUhc = new HashSet<>();
+    private final Set<UUID> unkickPurge = new HashSet<>();
+    private KillAnim killAnim;
     private BukkitTask purgeCountdown;
     private BukkitTask purgeEndTask;
     private boolean purgeRunning, purgeFinished, purgeShrinking, purgeDeathmatch;
@@ -118,6 +122,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         sessions = YamlConfiguration.loadConfiguration(sessionFile);
         getServer().getPluginManager().registerEvents(this, this);
         extras = new Extras(this);
+        killAnim = new KillAnim(this);
         getServer().getPluginManager().registerEvents(extras, this);
         getServer().getScheduler().runTaskTimer(this, this::tick, 20L, 20L);
         getServer().getScheduler().runTask(this, this::applyLobby);
@@ -125,6 +130,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
 
     @Override
     public void onDisable() {
+        if (killAnim != null) killAnim.clear();
         stop();
         stopPurge();
         for (Player p : Bukkit.getOnlinePlayers()) restore(p);
@@ -591,6 +597,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
             toggle(p, "kill", "Hitung kill", self),
             toggle(p, "deathmatch", "Deathmatch", self),
             toggle(p, "animasi", "Animasi", self),
+            toggle(p, "kill-animasi", "Animasi kill", self),
             button("<gray>← Kembali", (v, a) -> uhcMenu(p))
         ), 2);
     }
@@ -675,6 +682,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
             toggle(p, "purge-kill", "Hitung kill", self),
             toggle(p, "purge-airdrop", "Lootdrop otomatis", self),
             toggle(p, "purge-animasi", "Animasi", self),
+            toggle(p, "purge-kill-animasi", "Animasi kill", self),
             button("<gray>← Kembali", (v, a) -> purgeMenu(p))
         ), 2);
     }
@@ -1312,6 +1320,11 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         }
         if (inPurge(e.getEntity()) && killer != null && killer != e.getEntity() && inPurge(killer)) {
             purgeKills.merge(killer.getUniqueId(), 1, Integer::sum);
+        }
+        boolean uhcKill = inEvent(e.getEntity()) && killer != null && inEvent(killer) && on("kill-animasi");
+        boolean purgeKill = inPurge(e.getEntity()) && killer != null && inPurge(killer) && on("purge-kill-animasi");
+        if ((uhcKill || purgeKill) && killer != e.getEntity()) {
+            killAnim.play(e.getEntity(), killer, e.getDamageSource().getDirectEntity() == killer);
         }
         if (feature(e.getEntity(), "head")) e.getDrops().add(goldenHead(e.getEntity()));
         if (inEvent(e.getEntity())) {
@@ -2187,7 +2200,65 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         });
         button(gui, 50, Material.CLOCK, "<aqua>Muat ulang", () -> openList(p, type, current));
         if ((current + 1) * 45 < players.size()) button(gui, 53, Material.ARROW, "<yellow>Halaman berikutnya", () -> openList(p, type, current + 1));
+        button(gui, 48, Material.IRON_BARS, "<red>Daftar kick", () -> openKicked(p, type, 0));
         p.openInventory(gui.inventory);
+    }
+
+    private void openKicked(Player p, String type, int page) {
+        if (!admin(p)) return;
+        Set<UUID> kicked = type.equals("uhc") ? kickedUhc : kickedPurge;
+        List<UUID> ids = new ArrayList<>(kicked);
+        int current = Math.max(0, Math.min(page, (ids.size() - 1) / 45));
+        Gui gui = new Gui(type);
+        gui.inventory = Bukkit.createInventory(gui, 54, mm("<dark_red>Di-kick: " + ids.size() + " pemain"));
+        for (int i = current * 45, slot = 0; i < ids.size() && slot < 45; i++, slot++) {
+            UUID id = ids.get(i);
+            OfflinePlayer target = Bukkit.getOfflinePlayer(id);
+            ItemStack head = new ItemStack(Material.PLAYER_HEAD);
+            head.editMeta(SkullMeta.class, meta -> {
+                meta.setOwningPlayer(target);
+                meta.displayName(mm("<!italic><white>" + target.getName()));
+                meta.lore(List.of(mm("<!italic>" + (target.isOnline() ? "<green>Online" : "<gray>Offline")),
+                    mm("<!italic><yellow>Klik untuk unkick")));
+            });
+            gui.inventory.setItem(slot, head);
+            gui.actions.put(slot, () -> confirmUnkick(p, type, id));
+        }
+        if (current > 0) button(gui, 45, Material.ARROW, "<yellow>Halaman sebelumnya", () -> openKicked(p, type, current - 1));
+        button(gui, 49, Material.BARRIER, "<gray>← Kembali", () -> openList(p, type, 0));
+        if ((current + 1) * 45 < ids.size()) button(gui, 53, Material.ARROW, "<yellow>Halaman berikutnya", () -> openKicked(p, type, current + 1));
+        p.openInventory(gui.inventory);
+    }
+
+    private void confirmUnkick(Player p, String type, UUID id) {
+        if (!admin(p)) return;
+        String name = Bukkit.getOfflinePlayer(id).getName();
+        Gui gui = new Gui(type);
+        gui.inventory = Bukkit.createInventory(gui, 27, mm("<dark_gray>Unkick " + name + "?"));
+        button(gui, 11, Material.LIME_DYE, "<green>Unkick", () -> {
+            if ((type.equals("uhc") ? kickedUhc : kickedPurge).remove(id)) {
+                Player target = Bukkit.getPlayer(id);
+                if (target != null) tellUnkick(target, type);
+                else (type.equals("uhc") ? unkickUhc : unkickPurge).add(id);
+                msg(p, "<green>" + name + " di-unkick.");
+            }
+            openKicked(p, type, 0);
+        });
+        button(gui, 15, Material.BARRIER, "<gray>← Kembali", () -> openKicked(p, type, 0));
+        p.openInventory(gui.inventory);
+    }
+
+    private void tellUnkick(Player target, String type) {
+        boolean started = type.equals("uhc") ? running || countdown != null : purgeRunning || purgeCountdown != null;
+        msg(target, started ? "<yellow>Kamu di unkick, tunggu event selanjutnya untuk gabung."
+            : "<green>Kamu di unkick, masuk kembali lewat /event.");
+    }
+
+    @EventHandler
+    public void onUnkickedJoin(PlayerJoinEvent e) {
+        Player p = e.getPlayer();
+        if (unkickUhc.remove(p.getUniqueId())) tellUnkick(p, "uhc");
+        if (unkickPurge.remove(p.getUniqueId())) tellUnkick(p, "purge");
     }
 
     private void openPlayer(Player p, String type, Player target) {
@@ -2211,7 +2282,11 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
                 : purgeKit.containsKey(id) || purgeAlive.contains(id) || purgeSpectators.contains(id);
             if (here) {
                 leave(target);
-                msg(target, kick ? "<red>Kamu di kick dari event ini." : "<yellow>Kamu dikeluarkan dari event.");
+                if (!kick) msg(target, "<yellow>Kamu dikeluarkan dari event.");
+            }
+            if (kick) {
+                (type.equals("uhc") ? unkickUhc : unkickPurge).remove(id);
+                msg(target, "<red>Kamu di kick dari event, tunggu event selanjutnya.");
             }
             msg(admin, "<green>" + target.getName() + (kick ? " di-kick." : " dikeluarkan."));
         }
@@ -2316,6 +2391,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         || key.equals("timber") || key.equals("masak") || key.equals("kill")
         || key.equals("purge-veinmine") || key.equals("purge-timber") || key.equals("purge-head")
         || key.equals("purge-kill") || key.equals("purge-animasi") || key.equals("purge-airdrop")
+        || key.equals("kill-animasi") || key.equals("purge-kill-animasi")
         || key.equals("kit") || key.equals("head") || key.equals("airdrop") || key.equals("deathmatch") || key.startsWith("lobby-")); }
 
     private void set(String key, Object value) {
