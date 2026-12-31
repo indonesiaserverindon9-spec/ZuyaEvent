@@ -17,7 +17,7 @@ import java.util.concurrent.ThreadLocalRandom;
 
 // Animasi kill: hanya visual, tanpa damage dan tanpa mengubah block
 final class KillAnim {
-    private enum Style { SWORD, AXE, MACE, FIST, BOW, ITEM }
+    enum Style { SWORD, AXE, MACE, FIST, BOW, ITEM, TRIDENT, CRYSTAL, ANCHOR, BLOCK, TOOL }
 
     private final JavaPlugin plugin;
     private final Set<Entity> spawned = new HashSet<>();
@@ -48,16 +48,28 @@ final class KillAnim {
     }
 
     // Panggil saat PlayerDeathEvent, selagi inventory masih lengkap
-    void play(Player victim, Player killer, boolean melee) {
+    void play(Player victim, Player killer, Entity direct, boolean anchor) {
+        boolean melee = direct == killer;
         ItemStack weapon = killer.getInventory().getItemInMainHand().clone();
         String type = weapon.getType().name();
-        Style style = isFist(weapon) && melee ? Style.FIST
-            : type.equals("BOW") || type.equals("CROSSBOW") || (!melee && !type.equals("TRIDENT")) ? Style.BOW
+        Style style = anchor ? Style.ANCHOR
+            : direct instanceof EnderCrystal ? Style.CRYSTAL
+            : direct instanceof Trident || type.equals("TRIDENT") ? Style.TRIDENT
+            : isFist(weapon) && melee ? Style.FIST
+            : type.equals("BOW") || type.equals("CROSSBOW") || !melee ? Style.BOW
             : weapon.getType().isAir() ? Style.FIST
             : type.endsWith("_SWORD") ? Style.SWORD
             : type.endsWith("_AXE") ? Style.AXE
-            : type.equals("MACE") ? Style.MACE : Style.ITEM;
-        ItemStack model = style == Style.BOW ? new ItemStack(Material.ARROW) : weapon;
+            : type.equals("MACE") ? Style.MACE
+            : type.endsWith("_PICKAXE") || type.endsWith("_SHOVEL") || type.endsWith("_HOE") ? Style.TOOL
+            : weapon.getType().isBlock() ? Style.BLOCK : Style.ITEM;
+        ItemStack model = switch (style) {
+            case BOW -> new ItemStack(Material.ARROW);
+            case TRIDENT -> new ItemStack(Material.TRIDENT);
+            case CRYSTAL -> new ItemStack(Material.END_CRYSTAL);
+            case ANCHOR -> new ItemStack(Material.RESPAWN_ANCHOR);
+            default -> weapon;
+        };
 
         Location base = victim.getLocation();
         base.setPitch(0);
@@ -77,7 +89,13 @@ final class KillAnim {
 
         List<ItemDisplay> blades = new ArrayList<>();
         List<Vector> aims = new ArrayList<>();
-        int count = switch (style) { case SWORD, BOW -> 6; case ITEM -> 4; case AXE, MACE -> 1; case FIST -> 0; };
+        int count = switch (style) {
+            case SWORD, BOW, BLOCK -> 6;
+            case TRIDENT, TOOL -> 5;
+            case ITEM, CRYSTAL, ANCHOR -> 4;
+            case AXE, MACE -> 1;
+            case FIST -> 0;
+        };
         for (int i = 0; i < count; i++) {
             // aim = arah dari korban ke posisi awal senjata
             double angle = i * Math.PI * 2 / Math.max(1, count);
@@ -110,8 +128,11 @@ final class KillAnim {
 
         // Maksimal 4 panggung sekaligus agar server dan klien tidak berat
         Scene scene = scenes.size() < 4 ? new Scene(plugin, base) : null;
-        Scene.Theme theme = style == Style.SWORD || style == Style.FIST ? Scene.Theme.DARAH
-            : style == Style.AXE ? Scene.Theme.NERAKA : Scene.Theme.PETIR;
+        Scene.Theme theme = switch (style) {
+            case SWORD, FIST -> Scene.Theme.DARAH;
+            case AXE, ANCHOR, TOOL -> Scene.Theme.NERAKA;
+            default -> Scene.Theme.PETIR;
+        };
         Particle ambient = theme == Scene.Theme.DARAH ? Particle.CRIMSON_SPORE
             : theme == Scene.Theme.NERAKA ? Particle.FLAME : Particle.ELECTRIC_SPARK;
         if (scene != null) {
@@ -157,6 +178,7 @@ final class KillAnim {
                 float lift = Math.min(1.3f, t * 0.09f);
                 if (t == 0 && scene != null) scene.chains(2.4f);
                 if (t < 42) prey.stand.teleport(base.clone().add(0, lift + Math.sin(t * 0.5) * 0.05, 0));
+                if (t < 42) Effects.tick(style, scene, base, t, weapon);
                 // tebasan makin cepat
                 if (scene != null && t >= 6 && t < 40 && t % (t < 24 ? 4 : 2) == 0) {
                     scene.slash(1.1f + lift);
@@ -183,7 +205,7 @@ final class KillAnim {
                 if (t == 38) giants.forEach(g -> move(g, base.clone().add(0, 1.8, 0)));
                 if (t < 45 && t % 3 == 0) ring(w, base, 1.2, Color.RED);
                 // Sword: tusukan satu per satu
-                if (style == Style.SWORD || style == Style.BOW || style == Style.ITEM) {
+                if (style != Style.AXE && style != Style.MACE && style != Style.FIST) {
                     for (int i = 0; i < blades.size(); i++) {
                         if (t != 10 + i * 5) continue;
                         move(blades.get(i), chest(base).add(aims.get(i).clone().multiply(0.45)));
@@ -274,6 +296,7 @@ final class KillAnim {
                         MiniMessage.miniMessage().deserialize("<dark_gray>" + victim.getName() + " <dark_red>dihabisi <dark_gray>" + killer.getName())));
                 }
                 if (scene != null) scene.shockwave();
+                Effects.finale(style, scene, base, weapon);
                 prey.stand.remove();
                 ring(w, base, style == Style.MACE ? 3.5 : 2.2, Color.ORANGE);
                 Material ground = base.clone().subtract(0, 0.5, 0).getBlock().getType();

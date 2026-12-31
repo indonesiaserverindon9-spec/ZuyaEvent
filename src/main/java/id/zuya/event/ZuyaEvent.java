@@ -1255,11 +1255,29 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         return dying.containsKey(p.getUniqueId());
     }
 
+    // Ledakan respawn anchor tidak membawa nama pelaku, jadi dicatat saat dipakai
+    private Player anchorUser;
+    private Location anchorAt;
+    private long anchorTime;
+
+    @EventHandler
+    public void onAnchorUse(org.bukkit.event.player.PlayerInteractEvent e) {
+        if (e.getAction() != org.bukkit.event.block.Action.RIGHT_CLICK_BLOCK || e.getClickedBlock() == null
+                || e.getClickedBlock().getType() != Material.RESPAWN_ANCHOR) return;
+        anchorUser = e.getPlayer();
+        anchorAt = e.getClickedBlock().getLocation();
+        anchorTime = System.currentTimeMillis();
+    }
+
     @EventHandler(priority = org.bukkit.event.EventPriority.HIGHEST, ignoreCancelled = true)
     public void onLethal(EntityDamageEvent e) {
         if (!(e.getEntity() instanceof Player victim) || dying(victim)
-                || !(e.getDamageSource().getCausingEntity() instanceof Player killer) || killer == victim
                 || e.getFinalDamage() < victim.getHealth()) return;
+        boolean anchor = e.getDamageSource().getDamageType() == org.bukkit.damage.DamageType.BAD_RESPAWN_POINT
+            && anchorUser != null && System.currentTimeMillis() - anchorTime < 500
+            && anchorAt.getWorld().equals(victim.getWorld()) && anchorAt.distanceSquared(victim.getLocation()) < 144;
+        org.bukkit.entity.Entity by = anchor ? anchorUser : e.getDamageSource().getCausingEntity();
+        if (!(by instanceof Player killer) || killer == victim) return;
         boolean uhc = inEvent(victim) && inEvent(killer) && on("kill-animasi");
         boolean purge = inPurge(victim) && inPurge(killer) && on("purge-kill-animasi");
         var inv = victim.getInventory();
@@ -1271,7 +1289,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         if (!(uhc || purge || fist || world) || inv.getItemInMainHand().getType() == Material.TOTEM_OF_UNDYING
                 || inv.getItemInOffHand().getType() == Material.TOTEM_OF_UNDYING) return;
         e.setCancelled(true);
-        killAnim.play(victim, killer, e.getDamageSource().getDirectEntity() == killer);
+        killAnim.play(victim, killer, e.getDamageSource().getDirectEntity(), anchor);
 
         UUID id = victim.getUniqueId();
         Location at = victim.getLocation();

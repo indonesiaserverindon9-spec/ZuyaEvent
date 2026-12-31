@@ -62,7 +62,9 @@ final class Scene {
     }
 
     // Balok miring dari titik a ke titik b (koordinat lokal): retakan, rantai, tebasan
-    private BlockDisplay beam(Material m, Vector3f a, Vector3f b, float thick, int delay, int duration) {
+    BlockDisplay beam(Material m, Vector3f a, Vector3f b, float thick, int delay, int duration) {
+        if (!m.isBlock()) m = Material.STONE;
+        Material type = m;
         Vector3f from = facing.transform(new Vector3f(a));
         Vector3f direction = facing.transform(new Vector3f(b)).sub(from);
         float length = direction.length();
@@ -71,7 +73,7 @@ final class Scene {
         Transformation done = new Transformation(corner, turn, new Vector3f(thick, length, thick), new Quaternionf());
         BlockDisplay d = origin.getWorld().spawn(origin, BlockDisplay.class, x -> {
             x.setPersistent(false);
-            x.setBlock(m.createBlockData());
+            x.setBlock(type.createBlockData());
             x.setBrightness(new Display.Brightness(15, 15));
             x.setTransformation(new Transformation(corner, turn, new Vector3f(thick, 0, thick), new Quaternionf()));
         });
