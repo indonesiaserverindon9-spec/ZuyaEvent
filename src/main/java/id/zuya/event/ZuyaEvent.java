@@ -101,6 +101,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
     private record Dying(UUID killer, Location at, GameMode mode, BukkitTask task) {}
     private final Map<UUID, Dying> dying = new HashMap<>();
     private UUID finishingKiller;
+    private final Lens lens = new Lens();
     private BukkitTask purgeCountdown;
     private BukkitTask purgeEndTask;
     private boolean purgeRunning, purgeFinished, purgeShrinking, purgeDeathmatch;
@@ -141,6 +142,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         dying.forEach((id, d) -> {
             Player p = Bukkit.getPlayer(id);
             if (p != null) {
+                dropRig(p);
                 p.teleport(d.at());
                 p.setGameMode(d.mode());
             }
@@ -1075,7 +1077,12 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
 
     private void eliminate(Player p) {
         if (!alive.remove(p.getUniqueId()) || !running || finished || total < 2 || !extras.lastTeam(false, alive)) return;
-        declareWinner(alive.isEmpty() ? null : alive.iterator().next());
+        // Hening sejenak sebelum pemenang diumumkan
+        finished = true;
+        UUID last = alive.isEmpty() ? null : alive.iterator().next();
+        getServer().getScheduler().runTaskLater(this, () -> {
+            if (running && finished) declareWinner(last);
+        }, 100L);
     }
 
     private void declareWinner(UUID id) {
@@ -1269,29 +1276,41 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         UUID id = victim.getUniqueId();
         Location at = victim.getLocation();
         Location focus = at.clone().add(0, 1.1, 0);
-        double from = Math.toRadians(at.getYaw() + 90) - Math.PI / 2;
+        double from = Math.toRadians(at.getYaw() + 90) - Math.PI / 3;
         victim.closeInventory();
         GameMode mode = victim.getGameMode();
         victim.setGameMode(GameMode.SPECTATOR);
+        victim.setPlayerTime(18000, false);
         int[] tick = {0};
         BukkitTask task = getServer().getScheduler().runTaskTimer(this, () -> {
             Player p = Bukkit.getPlayer(id);
             int t = tick[0]++;
             if (p == null) return;
-            if (t >= 62) {
+            if (t >= 102) {
                 finishDeath(p);
                 return;
             }
-            double distance = t < 42 ? 4 : Math.max(3, 4 - (t - 42) * 0.1);
-            p.teleport(KillAnim.camera(focus, from + Math.PI * t / 62, distance, 1.3));
+            // Jauh dan tinggi saat panggung tumbuh, dekat saat serangan, mundur saat pecah
+            // Satu gerakan mengalir: turun mendekat, mengitari, lalu mundur
+            double in = Lens.ease(t / 34.0), out = Lens.ease((t - 66) / 36.0);
+            double distance = 8.5 - 4.2 * in + 2.4 * out;
+            double height = 3.2 - 1.8 * in + 1.1 * out;
+            Location eye = KillAnim.camera(focus, from + Math.PI * 2 / 3 * Lens.ease(t / 102.0), distance, height);
+            lens.look(p, eye);
         }, 0L, 1L);
         dying.put(id, new Dying(killer.getUniqueId(), at, mode, task));
+    }
+
+    private void dropRig(Player p) {
+        p.resetPlayerTime();
+        lens.release(p.getUniqueId(), p);
     }
 
     private void finishDeath(Player p) {
         Dying d = dying.remove(p.getUniqueId());
         if (d == null) return;
         d.task().cancel();
+        dropRig(p);
         p.teleport(d.at());
         p.setGameMode(d.mode());
         p.setKiller(Bukkit.getPlayer(d.killer()));
@@ -1308,6 +1327,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
             d.task().cancel();
             Player p = Bukkit.getPlayer(id);
             if (p != null) {
+                dropRig(p);
                 p.teleport(d.at());
                 p.setGameMode(GameMode.SURVIVAL);
             }
@@ -2206,7 +2226,11 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
     private void eliminatePurge(Player p) {
         if (!purgeAlive.remove(p.getUniqueId()) || !purgeRunning || purgeFinished
                 || purgeTotal < 2 || !extras.lastTeam(true, purgeAlive)) return;
-        declarePurgeWinner(purgeAlive.isEmpty() ? null : purgeAlive.iterator().next());
+        purgeFinished = true;
+        UUID last = purgeAlive.isEmpty() ? null : purgeAlive.iterator().next();
+        getServer().getScheduler().runTaskLater(this, () -> {
+            if (purgeRunning && purgeFinished) declarePurgeWinner(last);
+        }, 100L);
     }
 
     private boolean purgeParticipant(Player p) {

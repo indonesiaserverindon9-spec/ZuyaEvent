@@ -1,5 +1,6 @@
 package id.zuya.event;
 
+import org.bukkit.util.Vector;
 import io.papermc.paper.datacomponent.item.ResolvableProfile;
 import io.papermc.paper.dialog.Dialog;
 import io.papermc.paper.registry.data.dialog.ActionButton;
@@ -54,10 +55,12 @@ final class Extras implements Listener {
     private final Map<Boolean, Set<UUID>> rosters = new HashMap<>();
     private final Map<Boolean, Map<UUID, Integer>> teams = new HashMap<>();
     private final Map<Boolean, BukkitTask> cameras = new HashMap<>();
+    private final Lens lens = new Lens();
     private final Map<UUID, Long> shield = new HashMap<>();
     private final Map<UUID, Hit> hits = new HashMap<>();
     private final Map<Boolean, BukkitTask> intros = new HashMap<>();
     private final Map<Boolean, List<Entity>> introFigures = new HashMap<>();
+    private final Map<Boolean, List<Scene>> introScenes = new HashMap<>();
     private final Map<Boolean, Map<UUID, Location>> introBack = new HashMap<>();
     private final Map<Boolean, List<Entity>> figures = new HashMap<>();
     // Tim The Purge: ketua -> anggota (termasuk ketua)
@@ -312,18 +315,45 @@ final class Extras implements Listener {
         });
         introFigures.put(purge, spawned);
 
+        // Panggung tiap peserta (dibatasi 12 agar tidak berat)
+        List<Scene> stages = new ArrayList<>();
+        back.values().stream().limit(12).forEach(at -> {
+            Scene scene = new Scene(plugin, at);
+            scene.build(purge ? Scene.Theme.NERAKA : Scene.Theme.PETIR);
+            stages.add(scene);
+        });
+        introScenes.put(purge, stages);
+
         List<UUID> order = new ArrayList<>(back.keySet());
         int[] tick = {0};
         intros.put(purge, Bukkit.getScheduler().runTaskTimer(plugin, () -> {
             int now = tick[0]++;
             double angle = now * Math.PI * 2 / 160;
+            if (now % 2 == 0) {
+                for (Location at : back.values()) {
+                    w.spawnParticle(Particle.END_ROD, at.clone().add(Math.cos(now * 0.3) * 1.5, (now % 40) * 0.08,
+                        Math.sin(now * 0.3) * 1.5), 3, 0.05, 0.05, 0.05, 0);
+                    w.spawnParticle(purge ? Particle.FLAME : Particle.ELECTRIC_SPARK, at, 6, 2, 0.2, 2, 0.02);
+                }
+            }
+            if (now % 40 == 20) {
+                for (Location at : back.values()) w.strikeLightningEffect(at.clone().add(3, 0, 3));
+                stages.forEach(stage -> stage.slash(2.4f));
+            }
+            if (now % 20 == 0) {
+                for (UUID id : order) {
+                    Player p = watcher(id);
+                    if (p != null) p.playSound(p.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASEDRUM, 1f, 0.6f);
+                }
+            }
             for (int i = 0; i < order.size(); i++) {
                 Player p = watcher(order.get(i));
                 if (p == null) continue;
                 // diri sendiri dulu 5 detik, lalu pemain lain tiap 2 detik
                 int shift = now < 100 ? 0 : 1 + (now - 100) / 40;
                 Location focus = back.get(order.get((i + shift) % order.size())).clone().add(0, 1.2, 0);
-                p.teleport(KillAnim.camera(focus, angle, 7, 2.5));
+                // mulai jauh dari atas, lalu turun mendekat
+                p.teleport(KillAnim.camera(focus, angle, Math.max(6, 11 - now * 0.08), Math.max(2, 6 - now * 0.06)));
             }
         }, 1L, 1L));
     }
@@ -336,6 +366,8 @@ final class Extras implements Listener {
     void endIntro(boolean purge) {
         BukkitTask task = intros.remove(purge);
         if (task != null) task.cancel();
+        List<Scene> stages = introScenes.remove(purge);
+        if (stages != null) stages.forEach(Scene::shatter);
         List<Entity> old = introFigures.remove(purge);
         if (old != null) old.forEach(Entity::remove);
         Map<UUID, Location> back = introBack.remove(purge);
@@ -384,22 +416,29 @@ final class Extras implements Listener {
         stopCamera(purge);
 
         List<Entity> spawned = new ArrayList<>();
-        Map<Entity, Location> ghosts = new HashMap<>();
-        double[] offsets = {0, -1.6, 1.6, -3.2, 3.2};
+        List<Doll> dolls = new ArrayList<>();
+        List<Location> spots = new ArrayList<>();
+        List<Boolean> livings = new ArrayList<>();
+        double facing = Math.toRadians(center.getYaw() + 90);
+        Vector forward = new Vector(Math.cos(facing), 0, Math.sin(facing));
+        Vector right = new Vector(-forward.getZ(), 0, forward.getX());
+        double[] offsets = {0, 1.7, -1.7, 3.4, -3.4};
         for (int i = 0; i < winners.size(); i++) {
             Player member = Bukkit.getPlayer(winners.get(i));
             if (member == null) continue;
             boolean living = !member.isDead() && member.getGameMode() != GameMode.SPECTATOR;
-            Location at = center.clone().add(offsets[i % offsets.length], living ? 0 : 1.4, 0);
-            for (boolean bedrock : new boolean[] {false, true}) {
-                Entity figure = figure(at, member, living, bedrock);
-                spawned.add(figure);
-                if (!living) ghosts.put(figure, at);
-                for (Player viewer : w.getPlayers()) {
-                    // UUID Floodgate (Bedrock) selalu berawalan nol
-                    if ((viewer.getUniqueId().getMostSignificantBits() == 0) == bedrock) viewer.showEntity(plugin, figure);
-                }
-            }
+            // ketua paling depan, anggota lain sedikit di belakang
+            Location at = center.clone().add(right.clone().multiply(offsets[i % offsets.length]))
+                .add(forward.clone().multiply(i == 0 ? 0 : -0.8)).add(0, living ? 0 : 1.2, 0);
+            ItemStack hand = living ? member.getInventory().getItemInMainHand() : null;
+            if (living && hand.getType().isAir()) hand = new ItemStack(Material.DIAMOND_SWORD);
+            Doll doll = new Doll(at, member, hand, living ? Color.fromRGB(25, 25, 25) : Color.fromRGB(120, 120, 130));
+            doll.stand.customName(mm(living ? "<red><bold>" + member.getName() : "<gray>☠ " + member.getName()));
+            doll.stand.setCustomNameVisible(true);
+            spawned.add(doll.stand);
+            dolls.add(doll);
+            spots.add(at);
+            livings.add(living);
         }
         figures.put(purge, spawned);
 
@@ -417,32 +456,51 @@ final class Extras implements Listener {
         int[] tick = {0};
         cameras.put(purge, Bukkit.getScheduler().runTaskTimer(plugin, () -> {
             int now = tick[0]++;
-            if (now >= 180) {
+            if (now >= 182) {
                 stopCamera(purge);
                 return;
             }
-            double angle = now * Math.PI * 2 / 180;
-            double distance = 8 - 3.0 * now / 180;
-            Location focus = center.clone().add(0, 1.4, 0);
-            Location eye = focus.clone().add(Math.cos(angle) * distance, 1.8, Math.sin(angle) * distance);
-            eye.setDirection(focus.toVector().subtract(eye.toVector()));
+            for (int i = 0; i < dolls.size(); i++) {
+                Doll doll = dolls.get(i);
+                Location spot = spots.get(i);
+                double breathe = Math.sin(now / 9.0 + i) * 2.5;
+                if (!livings.get(i)) { // arwah anggota yang gugur melayang
+                    Location at = spot.clone().add(0, Math.sin(now / 10.0 + i) * 0.25, 0);
+                    doll.pose(Doll.COLD, 0.1);
+                    doll.stand.teleport(at);
+                    if (now % 4 == 0) w.spawnParticle(Particle.SOUL, at.clone().add(0, 0.8, 0), 2, 0.25, 0.5, 0.25, 0.01);
+                    continue;
+                }
+                // berjalan maju dari belakang, berhenti, lalu berpose
+                double walk = 1 - Lens.ease(now / 45.0);
+                doll.stand.teleport(spot.clone().subtract(forward.clone().multiply(walk * 3)));
+                double[] pose;
+                if (now < 42) pose = (now / 7 + i) % 2 == 0 ? Doll.STEP_R : Doll.STEP_L;
+                else if (now < 62 + i * 8) pose = Doll.COLD;
+                else pose = i == 0 ? Doll.RAISE : i % 2 == 1 ? Doll.KNEEL : Doll.SHOULDER;
+                double[] alive = pose.clone();
+                alive[0] += breathe;
+                alive[6] += breathe;
+                doll.pose(alive, now < 42 ? 0.3 : 0.14);
+                if (i != 0 && now >= 62 + i * 8 && i % 2 == 1) {
+                    doll.stand.teleport(spot.clone().subtract(0, 0.4 * Lens.ease((now - 62 - i * 8) / 10.0), 0));
+                }
+            }
+            if (now == 70) { // ketua mengangkat senjata, petir menyambar di belakang
+                Location behind = center.clone().subtract(forward.clone().multiply(4));
+                w.strikeLightningEffect(behind);
+                w.spawnParticle(Particle.LARGE_SMOKE, center, 120, 2, 0.3, 2, 0.05);
+            }
+            if (now % 3 == 0) w.spawnParticle(Particle.ASH, center.clone().add(0, 2, 0), 40, 4, 2, 4, 0);
+
+            // kamera: rendah dari depan, mengitari, lalu naik menjauh
+            double angle = facing - 0.9 + 1.8 * Lens.ease(now / 182.0);
+            double distance = 7.5 - 3.3 * Lens.ease(now / 80.0) + 4 * Lens.ease((now - 128) / 54.0);
+            double height = -0.3 + 0.9 * Lens.ease((now - 55) / 60.0) + 2.8 * Lens.ease((now - 128) / 54.0);
+            Location eye = KillAnim.camera(center.clone().add(0, 1.3, 0), angle, distance, height);
             for (UUID viewer : viewers) {
                 Player p = watcher(viewer);
-                if (p != null) p.teleport(eye);
-            }
-            ghosts.forEach((ghost, base) -> {
-                Location float_ = base.clone().add(0, Math.sin(now / 8.0) * 0.25, 0);
-                ghost.teleport(float_);
-                if (now % 4 == 0) w.spawnParticle(Particle.SOUL, float_.clone().add(0, 0.8, 0), 3, 0.3, 0.5, 0.3, 0.01);
-            });
-            if (now % 30 == 0) {
-                w.spawn(center.clone().add(0, 3, 0), Firework.class, f -> {
-                    FireworkMeta meta = f.getFireworkMeta();
-                    meta.addEffect(FireworkEffect.builder().with(FireworkEffect.Type.STAR)
-                        .withColor(Color.YELLOW, Color.ORANGE).trail(true).build());
-                    meta.setPower(1);
-                    f.setFireworkMeta(meta);
-                });
+                if (p != null) lens.look(p, eye);
             }
         }, 1L, 1L));
         return true;
@@ -479,6 +537,7 @@ final class Extras implements Listener {
     }
 
     private void stopCamera(boolean purge) {
+        rosters.getOrDefault(purge, Set.of()).forEach(id -> lens.release(id, Bukkit.getPlayer(id)));
         BukkitTask task = cameras.remove(purge);
         if (task != null) task.cancel();
         List<Entity> old = figures.remove(purge);

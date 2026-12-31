@@ -1,13 +1,10 @@
 package id.zuya.event;
 
-import io.papermc.paper.datacomponent.item.ResolvableProfile;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.*;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.entity.*;
-import org.bukkit.inventory.EntityEquipment;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.inventory.meta.SkullMeta;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.util.Transformation;
@@ -24,6 +21,7 @@ final class KillAnim {
 
     private final JavaPlugin plugin;
     private final Set<Entity> spawned = new HashSet<>();
+    private final Set<Scene> scenes = new HashSet<>();
 
     KillAnim(JavaPlugin plugin) { this.plugin = plugin; }
 
@@ -43,6 +41,8 @@ final class KillAnim {
     }
 
     void clear() {
+        scenes.forEach(Scene::clear);
+        scenes.clear();
         spawned.forEach(Entity::remove);
         spawned.clear();
     }
@@ -66,15 +66,14 @@ final class KillAnim {
         if (front.lengthSquared() < 0.01) front = new Vector(0, 0, 1);
         front.normalize();
 
-        List<Entity> body = figures(base, victim, mine);
-        List<Entity> attacker = List.of();
-        if (style == Style.FIST) {
-            Location at = base.clone().add(front.clone().multiply(1.3));
-            at.setDirection(front.clone().multiply(-1));
-            attacker = figures(at, killer, mine);
-        }
+        Doll prey = new Doll(base, victim, null, Color.fromRGB(150, 20, 20));
+        Location stance = base.clone().add(front.clone().multiply(2.2));
+        stance.setDirection(front.clone().multiply(-1));
+        Doll hunter = new Doll(stance, killer, weapon.getType().isAir() || style == Style.FIST ? null : weapon,
+            Color.fromRGB(25, 25, 25));
+        keep(mine, prey.stand);
+        keep(mine, hunter.stand);
         Vector forward = front;
-        List<Entity> fists = attacker;
 
         List<ItemDisplay> blades = new ArrayList<>();
         List<Vector> aims = new ArrayList<>();
@@ -109,16 +108,79 @@ final class KillAnim {
             p.sendActionBar(MiniMessage.miniMessage().deserialize(label));
         }
 
+        // Maksimal 4 panggung sekaligus agar server dan klien tidak berat
+        Scene scene = scenes.size() < 4 ? new Scene(plugin, base) : null;
+        Scene.Theme theme = style == Style.SWORD || style == Style.FIST ? Scene.Theme.DARAH
+            : style == Style.AXE ? Scene.Theme.NERAKA : Scene.Theme.PETIR;
+        Particle ambient = theme == Scene.Theme.DARAH ? Particle.CRIMSON_SPORE
+            : theme == Scene.Theme.NERAKA ? Particle.FLAME : Particle.ELECTRIC_SPARK;
+        if (scene != null) {
+            scenes.add(scene);
+            scene.build(theme);
+        }
+
         new BukkitRunnable() {
             int tick;
-            int nextPunch = 8;
             final List<BlockDisplay> debris = new ArrayList<>();
+            final List<ItemDisplay> giants = new ArrayList<>();
             final List<Vector> speed = new ArrayList<>();
 
             @Override
             public void run() {
                 World w = base.getWorld();
-                int t = tick++;
+                int t = tick++ - 24; // 24 tick pertama: panggung terbentuk
+                w.spawnParticle(ambient, base.clone().add(0, 3, 0), 14, 4, 2, 4, 0.01);
+                w.spawnParticle(Particle.SMOKE, base.clone().add(Math.cos(tick * 0.35) * 1.8, (tick % 40) * 0.08,
+                    Math.sin(tick * 0.35) * 1.8), 2, 0.05, 0.05, 0.05, 0);
+                if (t == -20 && scene != null) w.playSound(base, Sound.ENTITY_WARDEN_HEARTBEAT, 2f, 1f);
+                if (t == -8 && scene != null) w.playSound(base, Sound.ENTITY_WARDEN_HEARTBEAT, 2f, 1.3f);
+                // tampilan pengganti untuk Bedrock: struktur, senjata dan senjata raksasa
+                if (tick % 4 == 0) {
+                    if (scene != null) scene.pulse();
+                    for (Player p : w.getNearbyPlayers(base, 32)) {
+                        if (p.getUniqueId().getMostSignificantBits() != 0) continue;
+                        for (ItemDisplay blade : blades) {
+                            if (blade.isValid()) p.spawnParticle(Particle.CRIT, blade.getLocation(), 6, 0.15, 0.15, 0.15, 0);
+                        }
+                        for (ItemDisplay giant : giants) {
+                            if (giant.isValid()) p.spawnParticle(Particle.LARGE_SMOKE, giant.getLocation(), 25, 0.3, 1.2, 0.3, 0);
+                        }
+                    }
+                }
+                if (t < 0) {
+                    prey.pose(Doll.SCARED, 0.2);
+                    hunter.pose(Doll.GUARD, 0.15);
+                    return;
+                }
+                animate(t);
+                // korban terangkat oleh rantai
+                float lift = Math.min(1.3f, t * 0.09f);
+                if (t == 0 && scene != null) scene.chains(2.4f);
+                if (t < 42) prey.stand.teleport(base.clone().add(0, lift + Math.sin(t * 0.5) * 0.05, 0));
+                // tebasan makin cepat
+                if (scene != null && t >= 6 && t < 40 && t % (t < 24 ? 4 : 2) == 0) {
+                    scene.slash(1.1f + lift);
+                    w.spawnParticle(Particle.BLOCK, chest(base).add(0, lift, 0), 30, 0.25, 0.3, 0.25, 0,
+                        Material.REDSTONE_BLOCK.createBlockData());
+                }
+                // senjata raksasa jatuh dari langit
+                if (t == 30) {
+                    Location sky = base.clone().add(0, 11, 0);
+                    sky.setYaw(0);
+                    ItemDisplay giant = w.spawn(sky, ItemDisplay.class, d -> {
+                        d.setPersistent(false);
+                        d.setItemStack(style == Style.FIST ? new ItemStack(Material.NETHERITE_BLOCK) : model);
+                        d.setItemDisplayTransform(ItemDisplay.ItemDisplayTransform.NONE);
+                        d.setBrightness(new Display.Brightness(15, 15));
+                        Quaternionf down = new Quaternionf().rotationTo(new Vector3f(-1, 1, 0).normalize(), new Vector3f(0, -1, 0));
+                        d.setTransformation(new Transformation(new Vector3f(), down, new Vector3f(style == Style.FIST ? 2.2f : 5.5f), new Quaternionf()));
+                        d.setTeleportDuration(4);
+                    });
+                    keep(mine, giant);
+                    giants.add(giant);
+                    w.playSound(base, Sound.ENTITY_WITHER_SHOOT, 2f, 0.5f);
+                }
+                if (t == 38) giants.forEach(g -> move(g, base.clone().add(0, 1.8, 0)));
                 if (t < 45 && t % 3 == 0) ring(w, base, 1.2, Color.RED);
                 // Sword: tusukan satu per satu
                 if (style == Style.SWORD || style == Style.BOW || style == Style.ITEM) {
@@ -135,21 +197,61 @@ final class KillAnim {
                     if (t > 8 && t < 36) w.spawnParticle(Particle.ENCHANTED_HIT, blade.getLocation(), 4, 0.3, 0.3, 0.3, 0);
                     if (t == 36) move(blade, chest(base).add(aims.get(0).clone().multiply(0.6)));
                 }
-                // Fist: tinju makin cepat
-                if (style == Style.FIST && t == nextPunch && t < 40) {
-                    nextPunch += Math.max(2, 8 - t / 6);
-                    for (Entity e : fists) if (e instanceof LivingEntity living) living.swingMainHand();
-                    Vector push = forward.clone().multiply(t % 2 == 0 ? -0.2 : -0.1);
-                    for (Entity e : body) e.teleport(base.clone().add(push));
-                    hit(w, Sound.ENTITY_PLAYER_ATTACK_STRONG);
-                }
                 if (t == 42) finish(w);
                 for (int i = 0; i < debris.size(); i++) {
                     Vector v = speed.get(i).setY(speed.get(i).getY() - 0.07);
                     BlockDisplay d = debris.get(i);
                     d.teleport(d.getLocation().add(v));
                 }
-                if (t >= 58) remove();
+                if (t == 56 && scene != null) scene.shatter();
+                if (t >= 76) remove();
+            }
+
+            int lastHit = -10;
+            int hits;
+
+            // Gerakan tubuh korban dan pembunuh
+            private void animate(int t) {
+                if (t >= 6 && t < 32 && t % (t < 22 ? 5 : 3) == 0) {
+                    lastHit = t;
+                    hits++;
+                    if (style == Style.FIST) base.getWorld().playSound(base, Sound.ENTITY_PLAYER_ATTACK_STRONG, 1f, 1f);
+                }
+                boolean struck = t - lastHit < 2;
+                boolean odd = hits % 2 == 1;
+                if (t < 42) {
+                    double[] struggle = Doll.LIFTED.clone();
+                    double kick = Math.sin(t * 0.7) * 28;
+                    struggle[12] += kick;
+                    struggle[15] -= kick;
+                    struggle[8] += Math.sin(t * 0.9) * 10;
+                    struggle[11] += Math.sin(t * 0.9) * 10;
+                    prey.pose(struck ? (odd ? Doll.HIT_A : Doll.HIT_B) : struggle, struck ? 0.75 : 0.3);
+                }
+                double near = 2.2, high = 0;
+                if (t < 32) {
+                    double[] target = struck ? (style == Style.FIST ? (odd ? Doll.PUNCH_R : Doll.PUNCH_L)
+                        : (odd ? Doll.STRIKE : Doll.BACKHAND)) : Doll.WINDUP;
+                    hunter.pose(target, struck ? 0.8 : 0.4);
+                    near = struck ? 1.3 : 1.8;
+                } else if (t < 40) { // melompat
+                    hunter.pose(Doll.LEAP, 0.5);
+                    near = 1.6;
+                    high = Math.sin((t - 32) / 8.0 * Math.PI / 2) * 1.8;
+                } else if (t < 52) { // menghantam
+                    hunter.pose(Doll.SLAM, 0.7);
+                    near = 1.2;
+                    high = t < 42 ? 0.6 : -0.3;
+                } else if (t < 60) { // diam menatap korban
+                    hunter.pose(Doll.COLD, 0.15);
+                    near = 1.2;
+                } else { // berbalik dan berjalan pergi tanpa selebrasi
+                    hunter.pose((t / 8) % 2 == 0 ? Doll.STEP_R : Doll.STEP_L, 0.25);
+                    near = 1.2 + (t - 60) * 0.11;
+                }
+                Location to = base.clone().add(forward.clone().multiply(near)).add(0, high, 0);
+                to.setDirection(t < 60 ? forward.clone().multiply(-1) : forward.clone());
+                hunter.stand.teleport(to);
             }
 
             private void finish(World w) {
@@ -158,8 +260,21 @@ final class KillAnim {
                 w.spawnParticle(Particle.DUST, mid, 80, 0.5, 0.8, 0.5, 0, new Particle.DustOptions(Color.RED, 1.5f));
                 w.playSound(base, Sound.ENTITY_PLAYER_DEATH, 1f, 0.8f);
                 w.playSound(base, style == Style.MACE ? Sound.ITEM_MACE_SMASH_GROUND_HEAVY : Sound.ENTITY_GENERIC_EXPLODE, 1f, 1f);
-                w.spawnParticle(Particle.EXPLOSION, mid, 2);
-                body.forEach(Entity::remove);
+                w.spawnParticle(Particle.EXPLOSION, mid, 6, 1, 0.5, 1, 0);
+                w.spawnParticle(Particle.LARGE_SMOKE, mid, 80, 0.5, 0.5, 0.5, 0.08);
+                w.spawnParticle(Particle.ASH, mid, 250, 2.5, 1.5, 2.5, 0);
+                w.spawnParticle(ambient, mid, 150, 2, 1.5, 2, 0.08);
+                w.playSound(base, Sound.ENTITY_LIGHTNING_BOLT_THUNDER, 1f, 1.3f);
+                w.strikeLightningEffect(base);
+                w.spawnParticle(Particle.SONIC_BOOM, mid, 3, 0.5, 0.5, 0.5, 0);
+                w.playSound(base, Sound.ENTITY_WARDEN_SONIC_BOOM, 1.5f, 0.8f);
+                w.playSound(base, Sound.BLOCK_ANVIL_LAND, 1.5f, 0.5f);
+                for (Player p : w.getNearbyPlayers(base, 24)) {
+                    p.showTitle(net.kyori.adventure.title.Title.title(net.kyori.adventure.text.Component.empty(),
+                        MiniMessage.miniMessage().deserialize("<dark_gray>" + victim.getName() + " <dark_red>dihabisi <dark_gray>" + killer.getName())));
+                }
+                if (scene != null) scene.shockwave();
+                prey.stand.remove();
                 ring(w, base, style == Style.MACE ? 3.5 : 2.2, Color.ORANGE);
                 Material ground = base.clone().subtract(0, 0.5, 0).getBlock().getType();
                 BlockData data = (ground.isSolid() ? ground : Material.STONE).createBlockData();
@@ -192,6 +307,10 @@ final class KillAnim {
 
             private void remove() {
                 cancel();
+                if (scene != null) {
+                    scene.clear();
+                    scenes.remove(scene);
+                }
                 mine.forEach(Entity::remove);
                 spawned.removeAll(mine);
             }
@@ -213,41 +332,6 @@ final class KillAnim {
     private void keep(List<Entity> mine, Entity e) {
         mine.add(e);
         spawned.add(e);
-    }
-
-    // Java melihat mannequin, Bedrock (Floodgate) melihat armor stand
-    private List<Entity> figures(Location at, Player member, List<Entity> mine) {
-        List<Entity> result = new ArrayList<>();
-        for (boolean bedrock : new boolean[] {false, true}) {
-            Class<? extends LivingEntity> type = bedrock ? ArmorStand.class : Mannequin.class;
-            Entity figure = at.getWorld().spawn(at, type, e -> {
-                e.setVisibleByDefault(false);
-                e.setPersistent(false);
-                e.setInvulnerable(true);
-                e.setGravity(false);
-                e.setCollidable(false);
-                if (e instanceof Mannequin m) {
-                    m.setProfile(ResolvableProfile.resolvableProfile(member.getPlayerProfile()));
-                    m.setImmovable(true);
-                    m.setDescription(null);
-                }
-                EntityEquipment gear = e.getEquipment();
-                gear.setArmorContents(member.getInventory().getArmorContents());
-                if (e instanceof ArmorStand stand) {
-                    stand.setArms(true);
-                    stand.setBasePlate(false);
-                    ItemStack head = new ItemStack(Material.PLAYER_HEAD);
-                    head.editMeta(SkullMeta.class, meta -> meta.setOwningPlayer(member));
-                    gear.setHelmet(head);
-                }
-            });
-            for (Player viewer : at.getWorld().getPlayers()) {
-                if ((viewer.getUniqueId().getMostSignificantBits() == 0) == bedrock) viewer.showEntity(plugin, figure);
-            }
-            keep(mine, figure);
-            result.add(figure);
-        }
-        return result;
     }
 
     private static Location chest(Location base) { return base.clone().add(0, 1.1, 0); }
