@@ -97,6 +97,10 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
     private final Set<UUID> unkickUhc = new HashSet<>();
     private final Set<UUID> unkickPurge = new HashSet<>();
     private KillAnim killAnim;
+    // Korban yang sedang menonton animasi sebelum benar-benar mati
+    private record Dying(UUID killer, Location at, GameMode mode, BukkitTask task) {}
+    private final Map<UUID, Dying> dying = new HashMap<>();
+    private UUID finishingKiller;
     private BukkitTask purgeCountdown;
     private BukkitTask purgeEndTask;
     private boolean purgeRunning, purgeFinished, purgeShrinking, purgeDeathmatch;
@@ -133,6 +137,15 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         if (killAnim != null) killAnim.clear();
         stop();
         stopPurge();
+        // Korban di world biasa yang masih menonton: kembalikan seperti semula
+        dying.forEach((id, d) -> {
+            Player p = Bukkit.getPlayer(id);
+            if (p != null) {
+                p.teleport(d.at());
+                p.setGameMode(d.mode());
+            }
+        });
+        dying.clear();
         for (Player p : Bukkit.getOnlinePlayers()) restore(p);
     }
 
@@ -174,6 +187,24 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         String third = args.length > 2 ? args[2].toLowerCase(Locale.ROOT) : "";
         switch (first) {
             case "uhc" -> uhcCommand(p, second, args);
+            case "animkill" -> {
+                if (second.equals("on") || second.equals("off")) set("world-kill-animasi", second.equals("on"));
+                else if (second.isEmpty()) set("world-kill-animasi", !on("world-kill-animasi"));
+                else {
+                    msg(p, "<gray>/zevent animkill [on|off]");
+                    return;
+                }
+                msg(p, "<green>Animasi kill di world biasa: " + (on("world-kill-animasi") ? "ON" : "<red>OFF"));
+            }
+            case "fist" -> {
+                Player target = args.length > 1 ? Bukkit.getPlayerExact(args[1]) : p;
+                if (target == null) msg(p, "<red>Player tidak online.");
+                else {
+                    target.getInventory().addItem(killAnim.fistItem()).values()
+                        .forEach(left -> target.getWorld().dropItemNaturally(target.getLocation(), left));
+                    msg(p, "<green>Fist diberikan ke " + target.getName() + ".");
+                }
+            }
             case "purge" -> {
                 switch (second) {
                     case "" -> purgeMenu(p);
@@ -294,16 +325,17 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
             String second = args.length > 2 ? args[1].toLowerCase(Locale.ROOT) : "";
             if (args.length == 1) {
                 options = List.of("uhc", "purge", "allow", "blacklist", "pulangkan",
-                    "menang", "bunuh", "heal", "invsee", "effect", "loot", "tunggu");
+                    "menang", "bunuh", "heal", "invsee", "effect", "loot", "tunggu", "fist", "animkill");
             } else if (args.length == 2) {
                 options = switch (first) {
                     case "uhc" -> List.of("start", "stop", "open", "close", "setevent", "mode", "set",
                         "veinmine", "animasi", "timber", "masak", "kill",
                         "kit", "head", "airdrop", "deathmatch");
                     case "purge" -> List.of("start", "stop", "open", "close", "setevent");
+                    case "animkill" -> List.of("on", "off");
                     case "allow" -> List.of("staff", "global");
                     case "blacklist" -> List.of("list", "add", "remove");
-                    case "menang", "bunuh", "heal", "invsee", "effect" ->
+                    case "menang", "bunuh", "heal", "invsee", "effect", "fist" ->
                         Bukkit.getOnlinePlayers().stream().map(Player::getName).toList();
                     case "loot" -> List.of("drop", "set", "reset", "chance", "mode");
                     case "tunggu" -> List.of("preview", "set", "lantai", "border");
@@ -333,6 +365,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
     // ---------- Aksi bersama (menu dan command) ----------
 
     private void leave(Player p) {
+        finishDeath(p);
         UUID id = p.getUniqueId();
         registered.remove(id);
         purgeKit.remove(id);
@@ -545,6 +578,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
             button("<aqua>👥 Kelola player", (v, a) -> playerList(p, "PILIH PLAYER",
                 new ArrayList<>(Bukkit.getOnlinePlayers()), t -> playerMenu(p, t), () -> adminMenu(p))),
             button("<light_purple>✨ Fitur ekstra", (v, a) -> extras.menu(p)),
+            toggle(p, "world-kill-animasi", "Animasi kill (world biasa)", () -> adminMenu(p)),
             button("<yellow>⏏ Pulangkan semua", (v, a) -> {
                 if (!admin(p)) return;
                 sendAllHome();
@@ -955,6 +989,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
             extras.endIntro(false);
         }
         if (!running) return;
+        cancelDying(false);
         running = false;
         if (endTask != null) endTask.cancel();
         removeSupply(world);
@@ -1207,6 +1242,83 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         return false;
     }
 
+    // ---------- Menonton animasi sebelum mati ----------
+
+    boolean dying(Player p) {
+        return dying.containsKey(p.getUniqueId());
+    }
+
+    @EventHandler(priority = org.bukkit.event.EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onLethal(EntityDamageEvent e) {
+        if (!(e.getEntity() instanceof Player victim) || dying(victim)
+                || !(e.getDamageSource().getCausingEntity() instanceof Player killer) || killer == victim
+                || e.getFinalDamage() < victim.getHealth()) return;
+        boolean uhc = inEvent(victim) && inEvent(killer) && on("kill-animasi");
+        boolean purge = inPurge(victim) && inPurge(killer) && on("purge-kill-animasi");
+        var inv = victim.getInventory();
+        // Item Fist memunculkan animasi di world mana pun
+        boolean fist = e.getDamageSource().getDirectEntity() == killer
+            && killAnim.isFist(killer.getInventory().getItemInMainHand());
+        boolean world = on("world-kill-animasi") && !eventWorld(victim.getWorld())
+            && !hasSession(victim) && !hasSession(killer);
+        if (!(uhc || purge || fist || world) || inv.getItemInMainHand().getType() == Material.TOTEM_OF_UNDYING
+                || inv.getItemInOffHand().getType() == Material.TOTEM_OF_UNDYING) return;
+        e.setCancelled(true);
+        killAnim.play(victim, killer, e.getDamageSource().getDirectEntity() == killer);
+
+        UUID id = victim.getUniqueId();
+        Location at = victim.getLocation();
+        Location focus = at.clone().add(0, 1.1, 0);
+        double from = Math.toRadians(at.getYaw() + 90) - Math.PI / 2;
+        victim.closeInventory();
+        GameMode mode = victim.getGameMode();
+        victim.setGameMode(GameMode.SPECTATOR);
+        int[] tick = {0};
+        BukkitTask task = getServer().getScheduler().runTaskTimer(this, () -> {
+            Player p = Bukkit.getPlayer(id);
+            int t = tick[0]++;
+            if (p == null) return;
+            if (t >= 62) {
+                finishDeath(p);
+                return;
+            }
+            double distance = t < 42 ? 4 : Math.max(3, 4 - (t - 42) * 0.1);
+            p.teleport(KillAnim.camera(focus, from + Math.PI * t / 62, distance, 1.3));
+        }, 0L, 1L);
+        dying.put(id, new Dying(killer.getUniqueId(), at, mode, task));
+    }
+
+    private void finishDeath(Player p) {
+        Dying d = dying.remove(p.getUniqueId());
+        if (d == null) return;
+        d.task().cancel();
+        p.teleport(d.at());
+        p.setGameMode(d.mode());
+        p.setKiller(Bukkit.getPlayer(d.killer()));
+        finishingKiller = d.killer();
+        p.setHealth(0);
+        finishingKiller = null;
+    }
+
+    // Event dihentikan: korban tidak jadi dimatikan
+    private void cancelDying(boolean purge) {
+        for (UUID id : new ArrayList<>(dying.keySet())) {
+            if (!(purge ? purgeAlive : alive).contains(id)) continue;
+            Dying d = dying.remove(id);
+            d.task().cancel();
+            Player p = Bukkit.getPlayer(id);
+            if (p != null) {
+                p.teleport(d.at());
+                p.setGameMode(GameMode.SURVIVAL);
+            }
+        }
+    }
+
+    @EventHandler(priority = org.bukkit.event.EventPriority.LOWEST)
+    public void onDyingQuit(PlayerQuitEvent e) {
+        finishDeath(e.getPlayer());
+    }
+
     // ---------- Listener proteksi ----------
 
     @EventHandler
@@ -1309,6 +1421,17 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
     @EventHandler
     public void onDeath(PlayerDeathEvent e) {
         World w = e.getEntity().getWorld();
+        if (finishingKiller != null) {
+            e.deathMessage(mm("<red>" + e.getEntity().getName() + " <gray>dibunuh oleh <white>"
+                + Bukkit.getOfflinePlayer(finishingKiller).getName()));
+            finishingKiller = null;
+        } else {
+            // Yang lebih dulu kalah harus tercatat mati lebih dulu
+            for (UUID id : new ArrayList<>(dying.keySet())) {
+                Player other = Bukkit.getPlayer(id);
+                if (other != null && other != e.getEntity()) finishDeath(other);
+            }
+        }
         Component death = e.deathMessage();
         if (death != null && eventWorld(w)) {
             e.deathMessage(null);
@@ -1320,11 +1443,6 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         }
         if (inPurge(e.getEntity()) && killer != null && killer != e.getEntity() && inPurge(killer)) {
             purgeKills.merge(killer.getUniqueId(), 1, Integer::sum);
-        }
-        boolean uhcKill = inEvent(e.getEntity()) && killer != null && inEvent(killer) && on("kill-animasi");
-        boolean purgeKill = inPurge(e.getEntity()) && killer != null && inPurge(killer) && on("purge-kill-animasi");
-        if ((uhcKill || purgeKill) && killer != e.getEntity()) {
-            killAnim.play(e.getEntity(), killer, e.getDamageSource().getDirectEntity() == killer);
         }
         if (feature(e.getEntity(), "head")) e.getDrops().add(goldenHead(e.getEntity()));
         if (inEvent(e.getEntity())) {
@@ -2116,6 +2234,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
             extras.endIntro(true);
         }
         if (!purgeRunning) return;
+        cancelDying(true);
         purgeRunning = false;
         if (purgeEndTask != null) purgeEndTask.cancel();
         WorldBorder border = purgeWorld.getWorldBorder();

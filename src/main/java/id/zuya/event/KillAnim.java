@@ -20,12 +20,27 @@ import java.util.concurrent.ThreadLocalRandom;
 
 // Animasi kill: hanya visual, tanpa damage dan tanpa mengubah block
 final class KillAnim {
-    private enum Style { SWORD, AXE, MACE, FIST, DUST }
+    private enum Style { SWORD, AXE, MACE, FIST, BOW, ITEM }
 
     private final JavaPlugin plugin;
     private final Set<Entity> spawned = new HashSet<>();
 
     KillAnim(JavaPlugin plugin) { this.plugin = plugin; }
+
+    ItemStack fistItem() {
+        ItemStack item = new ItemStack(Material.RABBIT_FOOT);
+        item.editMeta(meta -> {
+            meta.displayName(MiniMessage.miniMessage().deserialize("<!italic><gold><bold>Fist"));
+            meta.getPersistentDataContainer().set(new NamespacedKey(plugin, "fist"),
+                org.bukkit.persistence.PersistentDataType.BYTE, (byte) 1);
+        });
+        return item;
+    }
+
+    boolean isFist(ItemStack item) {
+        return item.hasItemMeta()
+            && item.getItemMeta().getPersistentDataContainer().has(new NamespacedKey(plugin, "fist"));
+    }
 
     void clear() {
         spawned.forEach(Entity::remove);
@@ -36,11 +51,13 @@ final class KillAnim {
     void play(Player victim, Player killer, boolean melee) {
         ItemStack weapon = killer.getInventory().getItemInMainHand().clone();
         String type = weapon.getType().name();
-        Style style = !melee ? Style.DUST
+        Style style = isFist(weapon) && melee ? Style.FIST
+            : type.equals("BOW") || type.equals("CROSSBOW") || (!melee && !type.equals("TRIDENT")) ? Style.BOW
             : weapon.getType().isAir() ? Style.FIST
             : type.endsWith("_SWORD") ? Style.SWORD
             : type.endsWith("_AXE") ? Style.AXE
-            : type.equals("MACE") ? Style.MACE : Style.DUST;
+            : type.equals("MACE") ? Style.MACE : Style.ITEM;
+        ItemStack model = style == Style.BOW ? new ItemStack(Material.ARROW) : weapon;
 
         Location base = victim.getLocation();
         base.setPitch(0);
@@ -49,7 +66,7 @@ final class KillAnim {
         if (front.lengthSquared() < 0.01) front = new Vector(0, 0, 1);
         front.normalize();
 
-        List<Entity> body = style == Style.DUST ? List.of() : figures(base, victim, mine);
+        List<Entity> body = figures(base, victim, mine);
         List<Entity> attacker = List.of();
         if (style == Style.FIST) {
             Location at = base.clone().add(front.clone().multiply(1.3));
@@ -61,7 +78,7 @@ final class KillAnim {
 
         List<ItemDisplay> blades = new ArrayList<>();
         List<Vector> aims = new ArrayList<>();
-        int count = style == Style.SWORD ? 6 : style == Style.AXE || style == Style.MACE ? 1 : 0;
+        int count = switch (style) { case SWORD, BOW -> 6; case ITEM -> 4; case AXE, MACE -> 1; case FIST -> 0; };
         for (int i = 0; i < count; i++) {
             // aim = arah dari korban ke posisi awal senjata
             double angle = i * Math.PI * 2 / Math.max(1, count);
@@ -74,7 +91,7 @@ final class KillAnim {
             start.setPitch(0);
             ItemDisplay blade = start.getWorld().spawn(start, ItemDisplay.class, d -> {
                 d.setPersistent(false);
-                d.setItemStack(weapon);
+                d.setItemStack(model);
                 d.setItemDisplayTransform(ItemDisplay.ItemDisplayTransform.NONE);
                 Vector3f point = new Vector3f((float) -aim.getX(), (float) -aim.getY(), (float) -aim.getZ());
                 // ujung sprite senjata menghadap (-1, 1, 0) pada item display
@@ -87,9 +104,9 @@ final class KillAnim {
             keep(mine, blade);
         }
 
-        String label = style == Style.DUST ? "" : "<red><bold>" + style.name() + " <gray>" + killer.getName() + " ☠ " + victim.getName();
+        String label = "<red><bold>" + style.name() + " <gray>" + killer.getName() + " ☠ " + victim.getName();
         for (Player p : base.getWorld().getNearbyPlayers(base, 24)) {
-            if (!label.isEmpty()) p.sendActionBar(MiniMessage.miniMessage().deserialize(label));
+            p.sendActionBar(MiniMessage.miniMessage().deserialize(label));
         }
 
         new BukkitRunnable() {
@@ -101,14 +118,10 @@ final class KillAnim {
             @Override
             public void run() {
                 World w = base.getWorld();
-                if (style == Style.DUST) {
-                    finish(w);
-                    return;
-                }
                 int t = tick++;
                 if (t < 45 && t % 3 == 0) ring(w, base, 1.2, Color.RED);
                 // Sword: tusukan satu per satu
-                if (style == Style.SWORD) {
+                if (style == Style.SWORD || style == Style.BOW || style == Style.ITEM) {
                     for (int i = 0; i < blades.size(); i++) {
                         if (t != 10 + i * 5) continue;
                         move(blades.get(i), chest(base).add(aims.get(i).clone().multiply(0.45)));
@@ -144,10 +157,6 @@ final class KillAnim {
                 w.spawnParticle(Particle.SOUL, mid, 30, 0.4, 0.7, 0.4, 0.05);
                 w.spawnParticle(Particle.DUST, mid, 80, 0.5, 0.8, 0.5, 0, new Particle.DustOptions(Color.RED, 1.5f));
                 w.playSound(base, Sound.ENTITY_PLAYER_DEATH, 1f, 0.8f);
-                if (style == Style.DUST) {
-                    remove();
-                    return;
-                }
                 w.playSound(base, style == Style.MACE ? Sound.ITEM_MACE_SMASH_GROUND_HEAVY : Sound.ENTITY_GENERIC_EXPLODE, 1f, 1f);
                 w.spawnParticle(Particle.EXPLOSION, mid, 2);
                 body.forEach(Entity::remove);
@@ -187,6 +196,18 @@ final class KillAnim {
                 spawned.removeAll(mine);
             }
         }.runTaskTimer(plugin, 1L, 1L);
+    }
+
+    // Posisi teleport spectator yang melihat focus, dimajukan kalau terhalang block
+    static Location camera(Location focus, double angle, double distance, double height) {
+        Vector offset = new Vector(Math.cos(angle) * distance, height, Math.sin(angle) * distance);
+        double length = offset.length();
+        Vector direction = offset.clone().normalize();
+        var hit = focus.getWorld().rayTraceBlocks(focus, direction, length, FluidCollisionMode.NEVER, true);
+        if (hit != null) length = Math.max(0.5, hit.getHitPosition().distance(focus.toVector()) - 0.3);
+        Location eye = focus.clone().add(direction.clone().multiply(length));
+        eye.setDirection(direction.multiply(-1));
+        return eye.subtract(0, 1.62, 0);
     }
 
     private void keep(List<Entity> mine, Entity e) {

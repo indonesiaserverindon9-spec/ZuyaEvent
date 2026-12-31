@@ -57,6 +57,7 @@ final class Extras implements Listener {
     private final Map<UUID, Long> shield = new HashMap<>();
     private final Map<UUID, Hit> hits = new HashMap<>();
     private final Map<Boolean, BukkitTask> intros = new HashMap<>();
+    private final Map<Boolean, List<Entity>> introFigures = new HashMap<>();
     private final Map<Boolean, Map<UUID, Location>> introBack = new HashMap<>();
     private final Map<Boolean, List<Entity>> figures = new HashMap<>();
     // Tim The Purge: ketua -> anggota (termasuk ketua)
@@ -189,6 +190,7 @@ final class Extras implements Listener {
     }
 
     void combatLog(Player p) {
+        if (plugin.dying(p)) return;
         Hit hit = hits.remove(p.getUniqueId());
         if (!flag("combat-log", true) || hit == null || !plugin.fighting(p)
                 || System.currentTimeMillis() - hit.time() > 20_000) return;
@@ -292,20 +294,36 @@ final class Extras implements Listener {
             p.setGameMode(GameMode.SPECTATOR);
         }
         introBack.put(purge, back);
-        double border = plugin.getConfig().getDouble(purge ? "purge-border" : "border-size", 400);
-        double radius = Math.max(12, Math.min(40, border / 4));
-        int top = center.getWorld().getEnvironment() == World.Environment.NETHER
-            ? center.getBlockY() + 5 : center.getWorld().getHighestBlockYAt(center) + 25;
-        Location focus = center.clone();
+
+        // Mannequin tiap peserta berdiri di posisinya masing-masing
+        List<Entity> spawned = new ArrayList<>();
+        World w = center.getWorld();
+        back.forEach((id, at) -> {
+            Player member = Bukkit.getPlayer(id);
+            if (member == null) return;
+            at.getChunk().addPluginChunkTicket(plugin);
+            for (boolean bedrock : new boolean[] {false, true}) {
+                Entity figure = figure(at, member, true, bedrock);
+                spawned.add(figure);
+                for (Player viewer : w.getPlayers()) {
+                    if ((viewer.getUniqueId().getMostSignificantBits() == 0) == bedrock) viewer.showEntity(plugin, figure);
+                }
+            }
+        });
+        introFigures.put(purge, spawned);
+
+        List<UUID> order = new ArrayList<>(back.keySet());
         int[] tick = {0};
         intros.put(purge, Bukkit.getScheduler().runTaskTimer(plugin, () -> {
-            double angle = tick[0]++ * Math.PI * 2 / 200;
-            Location eye = focus.clone().add(Math.cos(angle) * radius, 0, Math.sin(angle) * radius);
-            eye.setY(top);
-            eye.setDirection(focus.toVector().subtract(eye.toVector()));
-            for (UUID id : back.keySet()) {
-                Player p = watcher(id);
-                if (p != null) p.teleport(eye);
+            int now = tick[0]++;
+            double angle = now * Math.PI * 2 / 160;
+            for (int i = 0; i < order.size(); i++) {
+                Player p = watcher(order.get(i));
+                if (p == null) continue;
+                // diri sendiri dulu 5 detik, lalu pemain lain tiap 2 detik
+                int shift = now < 100 ? 0 : 1 + (now - 100) / 40;
+                Location focus = back.get(order.get((i + shift) % order.size())).clone().add(0, 1.2, 0);
+                p.teleport(KillAnim.camera(focus, angle, 7, 2.5));
             }
         }, 1L, 1L));
     }
@@ -318,8 +336,11 @@ final class Extras implements Listener {
     void endIntro(boolean purge) {
         BukkitTask task = intros.remove(purge);
         if (task != null) task.cancel();
+        List<Entity> old = introFigures.remove(purge);
+        if (old != null) old.forEach(Entity::remove);
         Map<UUID, Location> back = introBack.remove(purge);
         if (back == null) return;
+        back.values().forEach(at -> at.getChunk().removePluginChunkTicket(plugin));
         back.forEach((id, location) -> {
             Player p = watcher(id);
             if (p != null) {
