@@ -26,3 +26,5 @@ purge-head: true
 purge-kill: true
 purge-animasi: true
 purge-airdrop: true
+kill-animasi: true
+purge-kill-animasi: true
