@@ -37,6 +37,17 @@ final class Scene {
     // Garis retakan, duri dan rantai untuk digambar ulang sebagai partikel di Bedrock
     private final List<Vector3f[]> lines = new ArrayList<>();
 
+    // Arah jalan keluar pembunuh, dibiarkan kosong dari duri dan pilar
+    private Vector3f gap;
+
+    void openPath(double x, double z) {
+        gap = new Vector3f((float) x, 0, (float) z).normalize();
+    }
+
+    private boolean inPath(float x, float z) {
+        return gap != null && facing.transform(new Vector3f(x, 0, z)).normalize().dot(gap) > 0.93f;
+    }
+
     // +z lokal = arah hadap korban, struktur utama ada di belakangnya (-z)
     Scene(JavaPlugin plugin, Location base) {
         this.plugin = plugin;
@@ -100,6 +111,7 @@ final class Scene {
         for (int i = 0; i < 9; i++) {
             double a = i * Math.PI * 2 / 9 + 0.35;
             float cos = (float) Math.cos(a), sin = (float) Math.sin(a);
+            if (inPath(cos, sin)) continue;
             float height = 2.8f + (i % 3) * 0.9f;
             Vector3f foot = new Vector3f(cos * 4.3f, 0, sin * 4.3f);
             Vector3f tip = new Vector3f(cos * 2.9f, height, sin * 2.9f);
@@ -117,7 +129,9 @@ final class Scene {
         Material chain = Objects.requireNonNullElse(Material.matchMaterial("iron_chain"), Material.IRON_BARS);
         for (int i = 0; i < 4; i++) {
             double a = i * Math.PI / 2 + Math.PI / 4;
-            beam(chain, new Vector3f((float) Math.cos(a) * 3.4f, i % 2 == 0 ? 3.2f : 0.2f, (float) Math.sin(a) * 3.4f),
+            float cx = (float) Math.cos(a) * 3.4f, cz = (float) Math.sin(a) * 3.4f;
+            // rantai di jalur keluar dipasang tinggi supaya pembunuh lewat di bawahnya
+            beam(chain, new Vector3f(cx, i % 2 == 0 || inPath(cx, cz) ? 3.2f : 0.2f, cz),
                 new Vector3f(0, height, 0), 0.6f, i * 2, 5);
         }
         origin.getWorld().playSound(origin, Sound.ITEM_TRIDENT_HIT_GROUND, 2f, 0.5f);
@@ -171,6 +185,22 @@ final class Scene {
                     (float) Math.cos(a) * r, 0, (float) Math.sin(a) * r, 0.45f, 0.5f + 0.15f * r, 0.45f, r * 2);
             }
         }
+    }
+
+    // Pilar batu naik mengelilingi korban
+    void pillars() {
+        for (int i = 0; i < 10; i++) {
+            double a = i * Math.PI / 5;
+            float x = (float) Math.cos(a) * 2.7f, z = (float) Math.sin(a) * 2.7f;
+            if (inPath(x, z)) continue;
+            float height = 1.4f + (i % 3) * 0.35f; // pendek supaya kamera tidak terhalang
+            block(Material.POLISHED_BLACKSTONE, x, 0, z, 0.8f, height * 0.6f, 0.8f, i % 3);
+            block(Material.BLACKSTONE, x, height * 0.6f, z, 0.6f, height * 0.4f, 0.6f, 3 + i % 3);
+            block(Material.REDSTONE_BLOCK, x, height, z, 0.35f, 0.35f, 0.35f, 6 + i % 3);
+            lines.add(new Vector3f[] {facing.transform(new Vector3f(x, 0, z)), facing.transform(new Vector3f(x, height, z))});
+        }
+        origin.getWorld().playSound(origin, Sound.BLOCK_DEEPSLATE_BREAK, 2f, 0.5f);
+        origin.getWorld().playSound(origin, Sound.ENTITY_IRON_GOLEM_ATTACK, 2f, 0.6f);
     }
 
     // Semua block terlempar lalu hilang

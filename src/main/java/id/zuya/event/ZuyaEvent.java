@@ -102,6 +102,8 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
     private final Map<UUID, Dying> dying = new HashMap<>();
     private UUID finishingKiller;
     private final Lens lens = new Lens();
+    // Resistance milik korban sebelum animasi, dikembalikan setelahnya
+    private final Map<UUID, PotionEffect> oldResistance = new HashMap<>();
     private BukkitTask purgeCountdown;
     private BukkitTask purgeEndTask;
     private boolean purgeRunning, purgeFinished, purgeShrinking, purgeDeathmatch;
@@ -1289,7 +1291,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         if (!(uhc || purge || fist || world) || inv.getItemInMainHand().getType() == Material.TOTEM_OF_UNDYING
                 || inv.getItemInOffHand().getType() == Material.TOTEM_OF_UNDYING) return;
         e.setCancelled(true);
-        killAnim.play(victim, killer, e.getDamageSource().getDirectEntity(), anchor);
+        int length = killAnim.play(victim, killer, e.getDamageSource().getDirectEntity(), anchor);
 
         UUID id = victim.getUniqueId();
         Location at = victim.getLocation();
@@ -1299,21 +1301,26 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         GameMode mode = victim.getGameMode();
         victim.setGameMode(GameMode.SPECTATOR);
         victim.setPlayerTime(18000, false);
+        PotionEffect before = victim.getPotionEffect(PotionEffectType.RESISTANCE);
+        if (before != null) oldResistance.put(id, before);
+        victim.removePotionEffect(PotionEffectType.RESISTANCE);
+        victim.addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE, length + 40, 98, false, false, false));
         int[] tick = {0};
         BukkitTask task = getServer().getScheduler().runTaskTimer(this, () -> {
             Player p = Bukkit.getPlayer(id);
             int t = tick[0]++;
             if (p == null) return;
-            if (t >= 102) {
+            if (t >= length) {
                 finishDeath(p);
                 return;
             }
             // Jauh dan tinggi saat panggung tumbuh, dekat saat serangan, mundur saat pecah
             // Satu gerakan mengalir: turun mendekat, mengitari, lalu mundur
-            double in = Lens.ease(t / 34.0), out = Lens.ease((t - 66) / 36.0);
-            double distance = 8.5 - 4.2 * in + 2.4 * out;
+            // Animasi panjang (sword) mundur lebih jauh supaya semua pedang kelihatan
+            double in = Lens.ease(t / 34.0), out = Lens.ease((t - (length > 102 ? 110 : 66)) / 36.0);
+            double distance = 8.5 - 4.2 * in + (length > 102 ? 4.5 : 2.4) * out;
             double height = 3.2 - 1.8 * in + 1.1 * out;
-            Location eye = KillAnim.camera(focus, from + Math.PI * 2 / 3 * Lens.ease(t / 102.0), distance, height);
+            Location eye = KillAnim.camera(focus, from + Math.PI * 2 / 3 * Lens.ease(t / (double) length), distance, height);
             lens.look(p, eye);
         }, 0L, 1L);
         dying.put(id, new Dying(killer.getUniqueId(), at, mode, task));
@@ -1321,6 +1328,9 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
 
     private void dropRig(Player p) {
         p.resetPlayerTime();
+        p.removePotionEffect(PotionEffectType.RESISTANCE);
+        PotionEffect before = oldResistance.remove(p.getUniqueId());
+        if (before != null) p.addPotionEffect(before);
         lens.release(p.getUniqueId(), p);
     }
 

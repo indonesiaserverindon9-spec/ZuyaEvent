@@ -34,6 +34,12 @@ final class Doll {
     static final double[] KNEEL = {20,0,0, 14,0,0, -55,-12,0, -30,20,0, -88,0,4, 24,0,-4};
     static final double[] SHOULDER = {-8,12,0, -3,0,0, -130,-35,0, -12,0,-12, -6,0,9, 8,0,-9};
 
+    // Pose khusus animasi sword
+    static final double[] GROUND = {28,0,0, 34,0,0, -58,0,6, 45,0,-35, -88,0,6, 26,0,-6};
+    static final double[] STAB_BACK = {6,0,0, 0,30,0, -55,45,10, -80,-10,0, -28,0,4, 26,0,-4};
+    static final double[] STAB = {10,0,0, 16,-20,0, -92,-6,0, 25,0,-40, -45,0,4, 28,0,-4};
+    static final double[] CALL = {-24,0,0, -8,0,0, -165,0,35, -165,0,-35, 0,0,9, 0,0,-9};
+
     final ArmorStand stand;
     private final double[] now = STAND.clone();
 
