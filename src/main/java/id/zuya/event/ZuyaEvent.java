@@ -100,6 +100,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
     private World purgeWorld;
     private Location purgeOldCenter;
     private double purgeOldSize, purgeOldDamage, purgeOldBuffer;
+    private Extras extras;
     private File sessionFile;
     private YamlConfiguration sessions;
     private BukkitTask endTask;
@@ -116,6 +117,8 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         sessionFile = new File(getDataFolder(), "sessions.yml");
         sessions = YamlConfiguration.loadConfiguration(sessionFile);
         getServer().getPluginManager().registerEvents(this, this);
+        extras = new Extras(this);
+        getServer().getPluginManager().registerEvents(extras, this);
         getServer().getScheduler().runTaskTimer(this, this::tick, 20L, 20L);
         getServer().getScheduler().runTask(this, this::applyLobby);
     }
@@ -145,6 +148,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
             case "purge" -> {
                 join(p, "purge");
             }
+            case "top" -> extras.top(p);
             case "keluar" -> {
                 if (hasSession(p)) leave(p);
                 else msg(p, "<red>Kamu tidak sedang dalam event.");
@@ -328,6 +332,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         purgeKit.remove(id);
         spectators.remove(id);
         purgeSpectators.remove(id);
+        extras.combatLog(p);
         eliminate(p);
         eliminatePurge(p);
         restore(p);
@@ -350,7 +355,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         return (int) Math.max(5, Math.min(101, number("lobby-size", 15)));
     }
 
-    private void applyLobby() {
+    void applyLobby() {
         Location spot = getConfig().getLocation("arena-uhc");
         if (running || !on("lobby-border") || spot == null || !spot.isWorldLoaded()) return;
         WorldBorder border = spot.getWorld().getWorldBorder();
@@ -359,7 +364,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         border.setWarningDistance(0);
     }
 
-    private void applyPurgeLobby() {
+    void applyPurgeLobby() {
         Location spot = getConfig().getLocation("arena-purge");
         if (purgeRunning || !on("lobby-border") || spot == null || !spot.isWorldLoaded()) return;
         if (running && spot.getWorld().equals(world)) return;
@@ -503,6 +508,15 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
 
     // ---------- Menu ----------
 
+    boolean busy(World w) {
+        return countdown != null || purgeCountdown != null
+            || (running && w.equals(world)) || (purgeRunning && w.equals(purgeWorld));
+    }
+
+    void creditKill(UUID id, boolean purge) {
+        (purge ? purgeKills : kills).merge(id, 1, Integer::sum);
+    }
+
     private void memberMenu(Player p) {
         List<ActionButton> buttons = new ArrayList<>();
         buttons.add(button(on("open-uhc") ? "<green>⚔ Speed UHC (Gabung)" : "<gray>🔒 Speed UHC (Tutup)", (v, a) -> join(p, "uhc")));
@@ -510,16 +524,18 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         if (hasSession(p)) {
             buttons.add(button("<yellow>⏏ Keluar event", (v, a) -> leave(p)));
         }
+        buttons.add(button("<gold>🏆 Top pemain", (v, a) -> extras.top(p)));
         menu(p, "<gradient:#00e5ff:#b388ff><bold>EVENT ZUYA", buttons, 1);
     }
 
-    private void adminMenu(Player p) {
+    void adminMenu(Player p) {
         if (!admin(p)) return;
         menu(p, "<gradient:#00e5ff:#b388ff><bold>ADMIN EVENT", List.of(
             button("<green>⚔ Speed UHC", (v, a) -> uhcMenu(p)),
             button("<red>☠ The Purge", (v, a) -> purgeMenu(p)),
             button("<aqua>👥 Kelola player", (v, a) -> playerList(p, "PILIH PLAYER",
                 new ArrayList<>(Bukkit.getOnlinePlayers()), t -> playerMenu(p, t), () -> adminMenu(p))),
+            button("<light_purple>✨ Fitur ekstra", (v, a) -> extras.menu(p)),
             button("<yellow>⏏ Pulangkan semua", (v, a) -> {
                 if (!admin(p)) return;
                 sendAllHome();
@@ -708,7 +724,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
 
     // ---------- Inventory disimpan dan dikembalikan ----------
 
-    private boolean hasSession(Player p) {
+    boolean hasSession(Player p) {
         return sessions.isConfigurationSection(p.getUniqueId().toString());
     }
 
@@ -746,7 +762,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         p.setHealth(p.getAttribute(Attribute.MAX_HEALTH).getValue());
     }
 
-    private void restore(Player p) {
+    void restore(Player p) {
         if (!hasSession(p) || p.isDead()) return;
         UUID id = p.getUniqueId();
         String path = id + ".";
@@ -907,14 +923,8 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
                 p.addPotionEffect(new PotionEffect(PotionEffectType.HASTE, 60 * 20, 1));
                 p.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 60 * 20, 0));
             }
-            if (getConfig().getBoolean("spread", true)) {
-                int x = arena.getBlockX() + r.nextInt(-radius + 10, radius - 10);
-                int z = arena.getBlockZ() + r.nextInt(-radius + 10, radius - 10);
-                p.teleportAsync(new Location(world, x + 0.5, world.getHighestBlockYAt(x, z) + 1, z + 0.5));
-            } else {
-                p.teleportAsync(arena);
-            }
         }
+        extras.begin(false, players, arena);
         registered.clear();
         set("open-uhc", false);
         announce(world, mm("<gold><bold>Speed UHC dimulai! <gray>Cari resource dulu."));
@@ -948,6 +958,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         }
         for (Player p : world.getPlayers()) p.setScoreboard(Bukkit.getScoreboardManager().getMainScoreboard());
         applyLobby();
+        extras.end(false);
     }
 
     private void tick() {
@@ -1013,7 +1024,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
     }
 
     private void eliminate(Player p) {
-        if (!alive.remove(p.getUniqueId()) || !running || finished || total < 2 || alive.size() > 1) return;
+        if (!alive.remove(p.getUniqueId()) || !running || finished || total < 2 || !extras.lastTeam(false, alive)) return;
         declareWinner(alive.isEmpty() ? null : alive.iterator().next());
     }
 
@@ -1023,7 +1034,8 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         announce(world, mm("<gold><bold>Pemenang Speed UHC: <white>" + winner));
         if (on("kill")) announce(world, mm("<gold>Top kill: <white>" + topKill(kills)));
         if (id != null) celebrate(Bukkit.getPlayer(id));
-        endTask = getServer().getScheduler().runTaskLater(this, this::stop, 100L);
+        extras.win(false, world, id);
+        endTask = getServer().getScheduler().runTaskLater(this, this::stop, extras.endDelay());
     }
 
     private String topKill(Map<UUID, Integer> map) {
@@ -1160,7 +1172,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         ), 2);
     }
 
-    private boolean inEvent(Player p) {
+    boolean inEvent(Player p) {
         return running && alive.contains(p.getUniqueId());
     }
 
@@ -1475,7 +1487,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         return feature(p, "veinmine") ? oreGroup(m) : null;
     }
 
-    private boolean fighting(Player p) {
+    boolean fighting(Player p) {
         return inEvent(p) || inPurge(p);
     }
 
@@ -1930,7 +1942,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
 
     // ---------- Jalannya The Purge ----------
 
-    private boolean inPurge(Player p) {
+    boolean inPurge(Player p) {
         return purgeRunning && purgeAlive.contains(p.getUniqueId());
     }
 
@@ -2005,6 +2017,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
             giveKit(p, kit);
             title(p, "<red><bold>THE PURGE!", "<gray>PvP aktif", Sound.EVENT_RAID_HORN);
         }
+        extras.begin(true, players, arena);
         purgeKit.clear();
         set("open-purge", false);
     }
@@ -2053,7 +2066,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
 
     private void eliminatePurge(Player p) {
         if (!purgeAlive.remove(p.getUniqueId()) || !purgeRunning || purgeFinished
-                || purgeTotal < 2 || purgeAlive.size() > 1) return;
+                || purgeTotal < 2 || !extras.lastTeam(true, purgeAlive)) return;
         declarePurgeWinner(purgeAlive.isEmpty() ? null : purgeAlive.iterator().next());
     }
 
@@ -2071,7 +2084,8 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
             title(champion, "<gold><bold>JUARA!", "<yellow>Kamu pemenang The Purge", Sound.UI_TOAST_CHALLENGE_COMPLETE);
             if (on("purge-animasi")) fireworks(champion, purgeWorld, () -> purgeRunning);
         }
-        purgeEndTask = getServer().getScheduler().runTaskLater(this, this::stopPurge, 100L);
+        extras.win(true, purgeWorld, id);
+        purgeEndTask = getServer().getScheduler().runTaskLater(this, this::stopPurge, extras.endDelay());
     }
 
     private void stopPurge() {
@@ -2101,6 +2115,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         purgeWorld.getEntitiesByClass(Item.class).forEach(Item::remove);
         for (Player p : purgeWorld.getPlayers()) p.setScoreboard(Bukkit.getScoreboardManager().getMainScoreboard());
         applyPurgeLobby();
+        extras.end(true);
     }
 
     private void purgeSettings(Player p) {
@@ -2284,7 +2299,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
 
     private boolean admin(Player p) { return p.hasPermission("zuyaevent.admin"); }
 
-    private boolean mainWorld(World w) {
+    boolean mainWorld(World w) {
         String main = Bukkit.getWorlds().get(0).getName();
         return w.getName().equals(main) || w.getName().equals(main + "_nether") || w.getName().equals(main + "_the_end");
     }
