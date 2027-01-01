@@ -200,6 +200,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
                 }
                 msg(p, "<green>Animasi kill di world biasa: " + (on("world-kill-animasi") ? "ON" : "<red>OFF"));
             }
+            case "tes" -> TesMannequin.run(this, p);
             case "fist" -> {
                 Player target = args.length > 1 ? Bukkit.getPlayerExact(args[1]) : p;
                 if (target == null) msg(p, "<red>Player tidak online.");
@@ -329,7 +330,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
             String second = args.length > 2 ? args[1].toLowerCase(Locale.ROOT) : "";
             if (args.length == 1) {
                 options = List.of("uhc", "purge", "allow", "blacklist", "pulangkan",
-                    "menang", "bunuh", "heal", "invsee", "effect", "loot", "tunggu", "fist", "animkill");
+                    "menang", "bunuh", "heal", "invsee", "effect", "loot", "tunggu", "fist", "animkill", "tes");
             } else if (args.length == 2) {
                 options = switch (first) {
                     case "uhc" -> List.of("start", "stop", "open", "close", "setevent", "mode", "set",

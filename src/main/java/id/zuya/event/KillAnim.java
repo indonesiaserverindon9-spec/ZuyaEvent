@@ -698,7 +698,7 @@ final class KillAnim {
 
     private static final int MACE_BUILD = 8, MACE_CRASH = 66, MACE_IMPACT = 104, MACE_GONE = 168, MACE_END = 232;
 
-    // Mace: skin penuh (Java) dan armor stand (Bedrock) bergerak bersamaan
+    // Mace: mannequin bergerak mengikuti posisi armor stand tersembunyi
     private int mace(Location base, Vector forward, Doll prey, Doll hunter, ItemStack weapon,
                      Player victim, Player killer, List<Entity> mine) {
         Scene scene = scenes.size() < 4 ? new Scene(plugin, base) : null;
@@ -1061,7 +1061,7 @@ final class KillAnim {
         return MACE_BUILD + MACE_GONE + 1;
     }
 
-    // Java melihat model berskin penuh; Bedrock tetap melihat armor stand
+    // Semua pemain (Java dan Bedrock) melihat mannequin; armor stand hanya disembunyikan
     private final class Actor {
         final Doll doll;
         final Mannequin model;
@@ -1070,7 +1070,6 @@ final class KillAnim {
             this.doll = doll;
             Location at = doll.stand.getLocation();
             model = at.getWorld().spawn(at, Mannequin.class, e -> {
-                e.setVisibleByDefault(false);
                 e.setPersistent(false);
                 e.addScoreboardTag("zuyaevent");
                 e.setInvulnerable(true);
@@ -1082,11 +1081,7 @@ final class KillAnim {
                 if (!hand.getType().isAir()) e.getEquipment().setItemInMainHand(hand);
             });
             keep(mine, model);
-            for (Player p : at.getWorld().getPlayers()) {
-                if (p.getUniqueId().getMostSignificantBits() == 0) continue;
-                p.showEntity(plugin, model);
-                p.hideEntity(plugin, doll.stand);
-            }
+            doll.stand.setVisibleByDefault(false);
         }
 
         // Model mengikuti posisi armor stand; look = tolehan kepala dari arah badan

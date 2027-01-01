@@ -15,10 +15,8 @@ import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.kyori.adventure.title.Title;
 import org.bukkit.*;
 import org.bukkit.configuration.file.YamlConfiguration;
-import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Firework;
-import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Mannequin;
 import org.bukkit.entity.Player;
 import org.bukkit.event.inventory.InventoryClickEvent;
@@ -305,13 +303,7 @@ final class Extras implements Listener {
             Player member = Bukkit.getPlayer(id);
             if (member == null) return;
             at.getChunk().addPluginChunkTicket(plugin);
-            for (boolean bedrock : new boolean[] {false, true}) {
-                Entity figure = figure(at, member, true, bedrock);
-                spawned.add(figure);
-                for (Player viewer : w.getPlayers()) {
-                    if ((viewer.getUniqueId().getMostSignificantBits() == 0) == bedrock) viewer.showEntity(plugin, figure);
-                }
-            }
+            spawned.add(figure(at, member));
         });
         introFigures.put(purge, spawned);
 
@@ -506,34 +498,20 @@ final class Extras implements Listener {
         return true;
     }
 
-    // Java melihat mannequin, Bedrock melihat armor stand berkepala pemain
-    private Entity figure(Location at, Player member, boolean living, boolean bedrock) {
-        Class<? extends LivingEntity> type = bedrock ? ArmorStand.class : Mannequin.class;
-        return at.getWorld().spawn(at, type, e -> {
-            e.setVisibleByDefault(false);
-            e.setPersistent(false);
-            e.addScoreboardTag("zuyaevent");
-            e.setInvulnerable(true);
-            e.setGravity(false);
-            e.customName(mm(living ? "<green><bold>" + member.getName() : "<gray>☠ " + member.getName()));
-            e.setCustomNameVisible(true);
-            if (e instanceof Mannequin m) {
-                m.setProfile(ResolvableProfile.resolvableProfile(member.getPlayerProfile()));
-                m.setImmovable(true);
-                m.setDescription(null);
-            }
-            EntityEquipment gear = e.getEquipment();
-            if (living) {
-                gear.setArmorContents(member.getInventory().getArmorContents());
-                gear.setItemInMainHand(member.getInventory().getItemInMainHand());
-            }
-            if (e instanceof ArmorStand stand) {
-                stand.setArms(true);
-                stand.setBasePlate(false);
-                ItemStack head = new ItemStack(Material.PLAYER_HEAD);
-                head.editMeta(SkullMeta.class, meta -> meta.setOwningPlayer(member));
-                gear.setHelmet(head);
-            }
+    private Entity figure(Location at, Player member) {
+        return at.getWorld().spawn(at, Mannequin.class, m -> {
+            m.setPersistent(false);
+            m.addScoreboardTag("zuyaevent");
+            m.setInvulnerable(true);
+            m.setGravity(false);
+            m.customName(mm("<green><bold>" + member.getName()));
+            m.setCustomNameVisible(true);
+            m.setProfile(ResolvableProfile.resolvableProfile(member.getPlayerProfile()));
+            m.setImmovable(true);
+            m.setDescription(null);
+            EntityEquipment gear = m.getEquipment();
+            gear.setArmorContents(member.getInventory().getArmorContents());
+            gear.setItemInMainHand(member.getInventory().getItemInMainHand());
         });
     }
 
