@@ -2549,6 +2549,28 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         }
     }
 
+    // ---------- Boneka animasi tidak bisa dipukul atau diambil barangnya (termasuk creative) ----------
+
+    private static boolean prop(org.bukkit.entity.Entity e) {
+        return (e instanceof org.bukkit.entity.ArmorStand || e instanceof org.bukkit.entity.Mannequin)
+            && e.getScoreboardTags().contains("zuyaevent");
+    }
+
+    @EventHandler
+    public void onPropAttack(io.papermc.paper.event.player.PrePlayerAttackEntityEvent e) {
+        if (prop(e.getAttacked())) e.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onPropDamage(EntityDamageEvent e) {
+        if (prop(e.getEntity())) e.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onPropTake(PlayerArmorStandManipulateEvent e) {
+        if (prop(e.getRightClicked())) e.setCancelled(true);
+    }
+
     // ---------- Bantuan ----------
 
     private boolean admin(Player p) { return p.hasPermission("zuyaevent.admin"); }

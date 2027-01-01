@@ -512,6 +512,7 @@ final class Extras implements Listener {
         return at.getWorld().spawn(at, type, e -> {
             e.setVisibleByDefault(false);
             e.setPersistent(false);
+            e.addScoreboardTag("zuyaevent");
             e.setInvulnerable(true);
             e.setGravity(false);
             e.customName(mm(living ? "<green><bold>" + member.getName() : "<gray>☠ " + member.getName()));

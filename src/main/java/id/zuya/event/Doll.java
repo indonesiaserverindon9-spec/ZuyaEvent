@@ -46,6 +46,7 @@ final class Doll {
     Doll(Location at, Player member, ItemStack weapon, Color cloth) {
         stand = at.getWorld().spawn(at, ArmorStand.class, e -> {
             e.setPersistent(false);
+            e.addScoreboardTag("zuyaevent");
             e.setInvulnerable(true);
             e.setGravity(false);
             e.setArms(true);
