@@ -152,10 +152,10 @@ final class Scene {
         for (Player p : origin.getWorld().getNearbyPlayers(origin, 32)) {
             if (p.getUniqueId().getMostSignificantBits() != 0) continue;
             for (Vector3f[] line : lines) {
-                for (int i = 0; i <= 5; i++) {
-                    Vector3f at = new Vector3f(line[0]).lerp(line[1], i / 5f);
+                for (int i = 0; i <= 1; i++) {
+                    Vector3f at = new Vector3f(line[0]).lerp(line[1], i);
                     p.spawnParticle(Particle.DUST, origin.clone().add(at.x, at.y, at.z), 1,
-                        new Particle.DustOptions(Color.fromRGB(120, 0, 10), 1.8f));
+                        new Particle.DustOptions(Color.fromRGB(120, 0, 10), 0.8f));
                 }
             }
         }

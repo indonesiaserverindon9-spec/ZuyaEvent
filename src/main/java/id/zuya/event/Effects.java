@@ -37,14 +37,13 @@ final class Effects {
         double a = t * 0.45;
         // pusaran ganda dan debu dari tanah untuk semua gaya
         for (double turn : new double[] {a, a + Math.PI}) {
-            w.spawnParticle(Particle.DUST_COLOR_TRANSITION, base.clone().add(Math.cos(turn) * 1.4, t * 0.07, Math.sin(turn) * 1.4),
-                4, 0.05, 0.05, 0.05, 0, new Particle.DustTransition(Color.fromRGB(170, 0, 0), Color.BLACK, 1.5f));
+            w.spawnParticle(Particle.DUST_COLOR_TRANSITION, base.clone().add(Math.cos(turn) * 1.4, t * 0.07, Math.sin(turn) * 1.4), KillAnim.tipis(4), 0.05, 0.05, 0.05, 0, new Particle.DustTransition(Color.fromRGB(170, 0, 0), Color.BLACK, 1.5f));
         }
-        w.spawnParticle(Particle.SMOKE, base, 12, 2.5, 0.1, 2.5, 0.02);
+        w.spawnParticle(Particle.SMOKE, base, KillAnim.tipis(12), 2.5, 0.1, 2.5, 0.02);
         double angle = r.nextDouble(Math.PI * 2), cos = Math.cos(angle), sin = Math.sin(angle);
         switch (style) {
             case SWORD -> {
-                w.spawnParticle(Particle.DAMAGE_INDICATOR, mid, 3, 0.3, 0.3, 0.3, 0.1);
+                w.spawnParticle(Particle.DAMAGE_INDICATOR, mid, KillAnim.tipis(3), 0.3, 0.3, 0.3, 0.1);
                 if (t % 3 == 0 && s != null) s.slash(2.2f);
             }
             case AXE -> {
@@ -76,12 +75,12 @@ final class Effects {
                     double o = i * Math.PI / 2 + t * 0.12;
                     line(base.clone().add(Math.cos(o) * 3, 3.5, Math.sin(o) * 3), mid, Color.fromRGB(190, 40, 255));
                 }
-                w.spawnParticle(Particle.REVERSE_PORTAL, mid, 20, 0.3, 0.5, 0.3, 0.15);
+                w.spawnParticle(Particle.REVERSE_PORTAL, mid, KillAnim.tipis(20), 0.3, 0.5, 0.3, 0.15);
                 if (t % 6 == 0) beam(s, Material.AMETHYST_BLOCK, v(cos * 3, 0, sin * 3), v(cos * 1.5, 2, sin * 1.5), 0.3f, 0, 3);
             }
             case ANCHOR -> {
                 w.spawnParticle(Particle.SOUL_FIRE_FLAME, mid, 10, 0.6, 0.8, 0.6, 0.05);
-                w.spawnParticle(Particle.PORTAL, mid, 30, 0.5, 0.5, 0.5, 1);
+                w.spawnParticle(Particle.PORTAL, mid, KillAnim.tipis(30), 0.5, 0.5, 0.5, 1);
                 if (t % 8 == 0) {
                     ring(base.clone().add(0, 0.2, 0), 3, Particle.FLAME, 30);
                     w.playSound(base, Sound.BLOCK_RESPAWN_ANCHOR_CHARGE, 1.5f, 0.7f + t * 0.02f);
@@ -111,9 +110,9 @@ final class Effects {
         Location mid = base.clone().add(0, 1.6, 0);
         w.spawnParticle(Particle.EXPLOSION_EMITTER, mid, 2);
         w.spawnParticle(Particle.LAVA, mid, 60, 1.5, 0.5, 1.5, 0);
-        w.spawnParticle(Particle.SQUID_INK, mid, 80, 0.4, 0.4, 0.4, 0.35);
+        w.spawnParticle(Particle.SQUID_INK, mid, KillAnim.tipis(80), 0.4, 0.4, 0.4, 0.35);
         w.spawnParticle(Particle.CAMPFIRE_COSY_SMOKE, base, 60, 2.5, 0.2, 2.5, 0.02);
-        for (int i = 1; i <= 4; i++) ring(base.clone().add(0, 0.3, 0), i * 1.3, Particle.LARGE_SMOKE, i * 12);
+        for (int i = 1; i <= 4; i++) ring(base.clone().add(0, 0.3, 0), i * 1.3, Particle.LARGE_SMOKE, i * 3);
         ThreadLocalRandom r = ThreadLocalRandom.current();
         switch (style) {
             case SWORD -> { // silang raksasa

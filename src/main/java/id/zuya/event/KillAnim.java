@@ -159,9 +159,9 @@ final class KillAnim {
             public void run() {
                 World w = base.getWorld();
                 int t = tick++ - 24; // 24 tick pertama: panggung terbentuk
-                w.spawnParticle(ambient, base.clone().add(0, 3, 0), 14, 4, 2, 4, 0.01, null, true);
+                w.spawnParticle(ambient, base.clone().add(0, 3, 0), tipis(14), 4, 2, 4, 0.01, null, false);
                 w.spawnParticle(Particle.SMOKE, base.clone().add(Math.cos(tick * 0.35) * 1.8, (tick % 40) * 0.08,
-                    Math.sin(tick * 0.35) * 1.8), 2, 0.05, 0.05, 0.05, 0, null, true);
+                    Math.sin(tick * 0.35) * 1.8), tipis(2), 0.05, 0.05, 0.05, 0, null, false);
                 if (t == -20 && scene != null) w.playSound(base, Sound.ENTITY_WARDEN_HEARTBEAT, 2f, 1f);
                 if (t == -8 && scene != null) w.playSound(base, Sound.ENTITY_WARDEN_HEARTBEAT, 2f, 1.3f);
                 // tampilan pengganti untuk Bedrock: struktur, senjata dan senjata raksasa
@@ -173,7 +173,7 @@ final class KillAnim {
                             if (blade.isValid()) p.spawnParticle(Particle.CRIT, blade.getLocation(), 6, 0.15, 0.15, 0.15, 0);
                         }
                         for (ItemDisplay giant : giants) {
-                            if (giant.isValid()) p.spawnParticle(Particle.LARGE_SMOKE, giant.getLocation(), 25, 0.3, 1.2, 0.3, 0);
+                            if (giant.isValid()) p.spawnParticle(Particle.LARGE_SMOKE, giant.getLocation(), tipis(25), 0.3, 1.2, 0.3, 0);
                         }
                     }
                 }
@@ -191,7 +191,7 @@ final class KillAnim {
                 // tebasan makin cepat
                 if (scene != null && t >= 6 && t < 40 && t % (t < 24 ? 4 : 2) == 0) {
                     scene.slash(1.1f + lift);
-                    w.spawnParticle(Particle.BLOCK, chest(base).add(0, lift, 0), 30, 0.25, 0.3, 0.25, 0, Material.REDSTONE_BLOCK.createBlockData(), true);
+                    w.spawnParticle(Particle.BLOCK, chest(base).add(0, lift, 0), tipis(30), 0.25, 0.3, 0.25, 0, Material.REDSTONE_BLOCK.createBlockData(), false);
                 }
                 // senjata raksasa jatuh dari langit
                 if (t == 30) {
@@ -224,7 +224,7 @@ final class KillAnim {
                 if (style == Style.AXE || style == Style.MACE) {
                     ItemDisplay blade = blades.get(0);
                     if (t == 8) move(blade, chest(base).add(aims.get(0).clone().multiply(4)));
-                    if (t > 8 && t < 36) w.spawnParticle(Particle.ENCHANTED_HIT, blade.getLocation(), 4, 0.3, 0.3, 0.3, 0, null, true);
+                    if (t > 8 && t < 36) w.spawnParticle(Particle.ENCHANTED_HIT, blade.getLocation(), 4, 0.3, 0.3, 0.3, 0, null, false);
                     if (t == 36) move(blade, chest(base).add(aims.get(0).clone().multiply(0.6)));
                 }
                 if (t == 42) finish(w);
@@ -286,17 +286,17 @@ final class KillAnim {
 
             private void finish(World w) {
                 Location mid = chest(base);
-                w.spawnParticle(Particle.SOUL, mid, 30, 0.4, 0.7, 0.4, 0.05, null, true);
-                w.spawnParticle(Particle.DUST, mid, 80, 0.5, 0.8, 0.5, 0, new Particle.DustOptions(Color.RED, 1.5f), true);
+                w.spawnParticle(Particle.SOUL, mid, 30, 0.4, 0.7, 0.4, 0.05, null, false);
+                w.spawnParticle(Particle.DUST, mid, tipis(80), 0.5, 0.8, 0.5, 0, new Particle.DustOptions(Color.RED, 1.5f), false);
                 w.playSound(base, Sound.ENTITY_PLAYER_DEATH, 1f, 0.8f);
                 w.playSound(base, style == Style.MACE ? Sound.ITEM_MACE_SMASH_GROUND_HEAVY : Sound.ENTITY_GENERIC_EXPLODE, 1f, 1f);
-                w.spawnParticle(Particle.EXPLOSION, mid, 6, 1, 0.5, 1, 0, null, true);
-                w.spawnParticle(Particle.LARGE_SMOKE, mid, 80, 0.5, 0.5, 0.5, 0.08, null, true);
-                w.spawnParticle(Particle.ASH, mid, 250, 2.5, 1.5, 2.5, 0, null, true);
-                w.spawnParticle(ambient, mid, 150, 2, 1.5, 2, 0.08, null, true);
+                w.spawnParticle(Particle.EXPLOSION, mid, 6, 1, 0.5, 1, 0, null, false);
+                w.spawnParticle(Particle.LARGE_SMOKE, mid, tipis(80), 0.5, 0.5, 0.5, 0.08, null, false);
+                w.spawnParticle(Particle.ASH, mid, tipis(250), 2.5, 1.5, 2.5, 0, null, false);
+                w.spawnParticle(ambient, mid, tipis(150), 2, 1.5, 2, 0.08, null, false);
                 w.playSound(base, Sound.ENTITY_LIGHTNING_BOLT_THUNDER, 1f, 1.3f);
                 w.strikeLightningEffect(base);
-                w.spawnParticle(Particle.SONIC_BOOM, mid, 3, 0.5, 0.5, 0.5, 0, null, true);
+                w.spawnParticle(Particle.SONIC_BOOM, mid, 3, 0.5, 0.5, 0.5, 0, null, false);
                 w.playSound(base, Sound.ENTITY_WARDEN_SONIC_BOOM, 1.5f, 0.8f);
                 w.playSound(base, Sound.BLOCK_ANVIL_LAND, 1.5f, 0.5f);
                 for (Player p : w.getNearbyPlayers(base, 24)) {
@@ -309,7 +309,7 @@ final class KillAnim {
                 ring(w, base, style == Style.MACE ? 3.5 : 2.2, Color.ORANGE);
                 Material ground = base.clone().subtract(0, 0.5, 0).getBlock().getType();
                 BlockData data = (ground.isSolid() ? ground : Material.STONE).createBlockData();
-                w.spawnParticle(Particle.BLOCK, base, 120, 1.2, 0.2, 1.2, 0, data, true);
+                w.spawnParticle(Particle.BLOCK, base, 120, 1.2, 0.2, 1.2, 0, data, false);
                 ThreadLocalRandom r = ThreadLocalRandom.current();
                 int amount = style == Style.MACE ? 18 : 9;
                 for (int i = 0; i < amount; i++) {
@@ -331,8 +331,8 @@ final class KillAnim {
 
             private void hit(World w, Sound sound) {
                 Location mid = chest(base);
-                w.spawnParticle(Particle.CRIT, mid, 15, 0.3, 0.4, 0.3, 0.2, null, true);
-                w.spawnParticle(Particle.BLOCK, mid, 20, 0.2, 0.3, 0.2, 0, Material.REDSTONE_BLOCK.createBlockData(), true);
+                w.spawnParticle(Particle.CRIT, mid, 15, 0.3, 0.4, 0.3, 0.2, null, false);
+                w.spawnParticle(Particle.BLOCK, mid, tipis(20), 0.2, 0.3, 0.2, 0, Material.REDSTONE_BLOCK.createBlockData(), false);
                 w.playSound(base, sound, 1f, 1f);
             }
 
@@ -392,9 +392,9 @@ final class KillAnim {
                     if (t % 2 == 0) storm(w, spot.clone().add(0, 1, 0), t + 7);
                 }
                 if (t >= 0 && t < SWORD_IMPACT) {
-                    w.spawnParticle(Particle.CRIMSON_SPORE, base.clone().add(0, 2, 0), 40, 3, 2, 3, 0.01, null, true);
-                    w.spawnParticle(Particle.LARGE_SMOKE, base, 8, 2, 0.1, 2, 0.01, null, true);
-                    w.spawnParticle(Particle.DUST, chest(), 12, 0.4, 0.6, 0.4, 0, new Particle.DustOptions(Color.fromRGB(150, 0, 0), 1.6f), true);
+                    w.spawnParticle(Particle.CRIMSON_SPORE, base.clone().add(0, 2, 0), tipis(40), 3, 2, 3, 0.01, null, false);
+                    w.spawnParticle(Particle.LARGE_SMOKE, base, tipis(8), 2, 0.1, 2, 0.01, null, false);
+                    w.spawnParticle(Particle.DUST, chest(), tipis(12), 0.4, 0.6, 0.4, 0, new Particle.DustOptions(Color.fromRGB(150, 0, 0), 1.6f), false);
                 }
                 if (t % 3 == 0) bedrock(w);
                 if (t == SWORD_IMPACT) impact(w);
@@ -514,7 +514,7 @@ final class KillAnim {
                     speed = 0.18;
                     away = true;
                     if (t == 130) w.playSound(base, Sound.ENTITY_WARDEN_ROAR, 2f, 0.8f);
-                    if (t % 3 == 0) w.spawnParticle(Particle.SOUL_FIRE_FLAME, spot.clone().add(0, 1.2, 0), 14, 0.5, 0.8, 0.5, 0.05, null, true);
+                    if (t % 3 == 0) w.spawnParticle(Particle.SOUL_FIRE_FLAME, spot.clone().add(0, 1.2, 0), 14, 0.5, 0.8, 0.5, 0.05, null, false);
                 }
                 hunter.pose(pose, speed);
                 Location to = spot.clone();
@@ -532,12 +532,12 @@ final class KillAnim {
                 Vector step = to.toVector().subtract(from.toVector()).multiply(1.0 / 14);
                 for (int i = 0; i <= 14; i++) {
                     Location p = from.clone().add(step.clone().multiply(i)).add(0, 1, 0);
-                    w.spawnParticle(Particle.DUST, p, 4, 0.1, 0.35, 0.1, 0, new Particle.DustOptions(Color.fromRGB(20, 20, 20), 2f), true);
-                    w.spawnParticle(Particle.SMOKE, p, 3, 0.1, 0.2, 0.1, 0.01, null, true);
+                    w.spawnParticle(Particle.DUST, p, tipis(4), 0.1, 0.35, 0.1, 0, new Particle.DustOptions(Color.fromRGB(20, 20, 20), 2f), false);
+                    w.spawnParticle(Particle.SMOKE, p, tipis(3), 0.1, 0.2, 0.1, 0.01, null, false);
                 }
                 for (Location end : new Location[] {from, to}) {
-                    w.spawnParticle(Particle.LARGE_SMOKE, end.clone().add(0, 1, 0), 30, 0.3, 0.6, 0.3, 0.05, null, true);
-                    w.spawnParticle(Particle.PORTAL, end.clone().add(0, 1, 0), 40, 0.3, 0.6, 0.3, 0.6, null, true);
+                    w.spawnParticle(Particle.LARGE_SMOKE, end.clone().add(0, 1, 0), tipis(30), 0.3, 0.6, 0.3, 0.05, null, false);
+                    w.spawnParticle(Particle.PORTAL, end.clone().add(0, 1, 0), tipis(40), 0.3, 0.6, 0.3, 0.6, null, false);
                 }
                 w.playSound(to, Sound.ENTITY_ENDERMAN_TELEPORT, 1f, 1.7f);
                 for (int i = 1; i < 4; i++) {
@@ -558,23 +558,23 @@ final class KillAnim {
                 for (int i = 0; i < amount; i++) {
                     if (scene != null) scene.slash((float) (1.1 + lift(t)));
                 }
-                w.spawnParticle(Particle.SWEEP_ATTACK, chest(), 6, 0.6, 0.6, 0.6, 0, null, true);
-                w.spawnParticle(Particle.CRIT, chest(), 45, 0.5, 0.6, 0.5, 0.5, null, true);
+                w.spawnParticle(Particle.SWEEP_ATTACK, chest(), 6, 0.6, 0.6, 0.6, 0, null, false);
+                w.spawnParticle(Particle.CRIT, chest(), 45, 0.5, 0.6, 0.5, 0.5, null, false);
                 blood(w, 60);
                 w.playSound(base, Sound.ENTITY_PLAYER_ATTACK_CRIT, 1.5f, 0.8f);
             }
 
             private void blood(World w, int amount) {
-                w.spawnParticle(Particle.BLOCK, chest(), amount, 0.35, 0.45, 0.35, 0.2, Material.REDSTONE_BLOCK.createBlockData(), true);
-                w.spawnParticle(Particle.DAMAGE_INDICATOR, chest(), amount / 10 + 1, 0.4, 0.5, 0.4, 0.3, null, true);
+                w.spawnParticle(Particle.BLOCK, chest(), tipis(amount), 0.35, 0.45, 0.35, 0.2, Material.REDSTONE_BLOCK.createBlockData(), false);
+                w.spawnParticle(Particle.DAMAGE_INDICATOR, chest(), tipis(amount / 10 + 1), 0.4, 0.5, 0.4, 0.3, null, false);
             }
 
             private void slamGround(World w, Location at) {
                 Material ground = base.clone().subtract(0, 0.5, 0).getBlock().getType();
                 BlockData data = (ground.isSolid() ? ground : Material.STONE).createBlockData();
-                w.spawnParticle(Particle.BLOCK, at.clone().add(0, 0.5, 0), 150, 0.8, 0.2, 0.8, 0.3, data, true);
-                w.spawnParticle(Particle.BLOCK, base, 250, 2.5, 0.2, 2.5, 0.3, data, true);
-                w.spawnParticle(Particle.EXPLOSION, base, 8, 1.5, 0.2, 1.5, 0, null, true);
+                w.spawnParticle(Particle.BLOCK, at.clone().add(0, 0.5, 0), 150, 0.8, 0.2, 0.8, 0.3, data, false);
+                w.spawnParticle(Particle.BLOCK, base, 250, 2.5, 0.2, 2.5, 0.3, data, false);
+                w.spawnParticle(Particle.EXPLOSION, base, 8, 1.5, 0.2, 1.5, 0, null, false);
                 for (int i = 1; i <= 4; i++) ring(w, base, i * 0.9, Color.RED);
                 w.playSound(base, Sound.ITEM_MACE_SMASH_GROUND_HEAVY, 2f, 0.7f);
             }
@@ -604,7 +604,7 @@ final class KillAnim {
                 hero.hold(null);
                 burst(w, chest());
                 stabber = spawnSword(chest().add(forward.clone().multiply(0.35)), forward.clone(), 1.7f);
-                w.spawnParticle(Particle.BLOCK, chest().subtract(forward.clone().multiply(0.6)), 120, 0.2, 0.2, 0.2, 0.4, Material.REDSTONE_BLOCK.createBlockData(), true);
+                w.spawnParticle(Particle.BLOCK, chest().subtract(forward.clone().multiply(0.6)), tipis(120), 0.2, 0.2, 0.2, 0.4, Material.REDSTONE_BLOCK.createBlockData(), false);
                 blood(w, 100);
                 w.playSound(base, Sound.ITEM_TRIDENT_HIT, 2f, 0.6f);
                 w.playSound(base, Sound.ENTITY_PLAYER_HURT, 2f, 0.7f);
@@ -618,7 +618,7 @@ final class KillAnim {
                 burst(w, chest());
                 blood(w, 160);
                 for (int i = 1; i <= 10; i++) {
-                    w.spawnParticle(Particle.DUST, chest().add(forward.clone().multiply(i * 0.2)), 8, 0.1, 0.1, 0.1, 0, new Particle.DustOptions(Color.fromRGB(170, 0, 0), 1.8f), true);
+                    w.spawnParticle(Particle.DUST, chest().add(forward.clone().multiply(i * 0.2)), tipis(8), 0.1, 0.1, 0.1, 0, new Particle.DustOptions(Color.fromRGB(170, 0, 0), 1.8f), false);
                 }
                 w.playSound(base, Sound.ITEM_TRIDENT_RETURN, 2f, 0.6f);
             }
@@ -635,7 +635,7 @@ final class KillAnim {
                         Location at = chest().add(aim.clone().multiply(4.2));
                         swords.add(spawnSword(at, aim, 1.2f));
                         aims.add(aim);
-                        w.spawnParticle(Particle.ENCHANTED_HIT, at, 15, 0.2, 0.2, 0.2, 0.2, null, true);
+                        w.spawnParticle(Particle.ENCHANTED_HIT, at, 15, 0.2, 0.2, 0.2, 0.2, null, false);
                         w.playSound(at, Sound.ITEM_TRIDENT_RETURN, 0.7f, 1.6f);
                     }
                 }
@@ -652,7 +652,7 @@ final class KillAnim {
                     giant = spawnSword(base.clone().add(0, 13, 0), new Vector(0, 1, 0), 6f);
                     w.playSound(base, Sound.ENTITY_WITHER_SHOOT, 2f, 0.5f);
                 }
-                if (giant != null) w.spawnParticle(Particle.FLAME, giant.getLocation(), 30, 0.4, 1.5, 0.4, 0.05, null, true);
+                if (giant != null) w.spawnParticle(Particle.FLAME, giant.getLocation(), 30, 0.4, 1.5, 0.4, 0.05, null, false);
                 if (t == 162) move(giant, base.clone().add(0, 3.6, 0));
             }
 
@@ -677,11 +677,11 @@ final class KillAnim {
                 burst(w, base.clone().add(0, 1, 0));
                 swords.forEach(Entity::remove);
                 blood(w, 400);
-                w.spawnParticle(Particle.EXPLOSION_EMITTER, mid, 4, 1, 0.5, 1, 0, null, true);
-                w.spawnParticle(Particle.DUST, mid, 250, 1.5, 1.5, 1.5, 0, new Particle.DustOptions(Color.RED, 2f), true);
-                w.spawnParticle(Particle.SOUL, mid, 60, 0.6, 1, 0.6, 0.1, null, true);
-                w.spawnParticle(Particle.LAVA, base, 80, 2, 0.3, 2, 0, null, true);
-                w.spawnParticle(Particle.SONIC_BOOM, mid, 3, 0.5, 0.5, 0.5, 0, null, true);
+                w.spawnParticle(Particle.EXPLOSION_EMITTER, mid, 4, 1, 0.5, 1, 0, null, false);
+                w.spawnParticle(Particle.DUST, mid, tipis(250), 1.5, 1.5, 1.5, 0, new Particle.DustOptions(Color.RED, 2f), false);
+                w.spawnParticle(Particle.SOUL, mid, 60, 0.6, 1, 0.6, 0.1, null, false);
+                w.spawnParticle(Particle.LAVA, base, 80, 2, 0.3, 2, 0, null, false);
+                w.spawnParticle(Particle.SONIC_BOOM, mid, 3, 0.5, 0.5, 0.5, 0, null, false);
                 w.strikeLightningEffect(base);
                 w.playSound(base, Sound.ENTITY_GENERIC_EXPLODE, 2f, 0.6f);
                 w.playSound(base, Sound.BLOCK_ANVIL_LAND, 2f, 0.5f);
@@ -790,8 +790,8 @@ final class KillAnim {
                     at.add(0, Math.sin(t * 0.4) * 0.15, 0);
                     pose = Pose.SWIMMING;
                     dollPose = (t / 4) % 2 == 0 ? Doll.STEP_R : Doll.STEP_L;
-                    w.spawnParticle(Particle.REVERSE_PORTAL, at.clone().add(0, 0.4, 0), 25, 0.5, 0.3, 0.5, 0.05, null, true);
-                    w.spawnParticle(Particle.WITCH, at.clone().add(0, 0.4, 0), 6, 0.4, 0.2, 0.4, 0, null, true);
+                    w.spawnParticle(Particle.REVERSE_PORTAL, at.clone().add(0, 0.4, 0), tipis(25), 0.5, 0.3, 0.5, 0.05, null, false);
+                    w.spawnParticle(Particle.WITCH, at.clone().add(0, 0.4, 0), tipis(6), 0.4, 0.2, 0.4, 0, null, false);
                 }
                 at.add(0, lift, 0);
                 lifts.put(victimId, at.getY() - base.getY());
@@ -848,7 +848,7 @@ final class KillAnim {
                     pitch = 75;
                     if (t == 92) w.playSound(base, Sound.ITEM_MACE_SMASH_AIR, 2f, 0.6f);
                     leapTrail(w, at, t);
-                    w.spawnParticle(Particle.FLAME, at, 40, 0.3, 0.8, 0.3, 0.08, null, true);
+                    w.spawnParticle(Particle.FLAME, at, 40, 0.3, 0.8, 0.3, 0.08, null, false);
                 } else if (t < MACE_IMPACT + 12) { // berdiri di atas bekas hantaman
                     if (t == MACE_IMPACT) hero.swing();
                     at = around(front, 1.2, 0);
@@ -893,15 +893,15 @@ final class KillAnim {
                     double a = t * 0.25 + i * Math.PI * 2 / 3;
                     for (int k = 0; k < 3; k++) {
                         Location at = around(a + k * 0.18, 3.8, (t * 0.12 + k * 0.2 + i) % 5);
-                        w.spawnParticle(Particle.DUST, at, 3, 0.05, 0.05, 0.05, 0, new Particle.DustOptions(LEAP_COLORS[i], 2f), true);
+                        w.spawnParticle(Particle.DUST, at, tipis(3), 0.05, 0.05, 0.05, 0, new Particle.DustOptions(LEAP_COLORS[i], 2f), false);
                     }
                     if (t % 4 == i) ring(w, base, 2.2 + i * 1.1, LEAP_COLORS[i]);
                 }
-                w.spawnParticle(Particle.ASH, base.clone().add(0, 3, 0), 90, 5, 3, 5, 0, null, true);
-                w.spawnParticle(Particle.CRIMSON_SPORE, base.clone().add(0, 2, 0), 40, 4, 2, 4, 0.01, null, true);
-                w.spawnParticle(Particle.LARGE_SMOKE, base, 14, 3, 0.1, 3, 0.02, null, true);
-                w.spawnParticle(Particle.SOUL_FIRE_FLAME, base, 8, 3, 0.1, 3, 0.02, null, true);
-                w.spawnParticle(Particle.PORTAL, base.clone().add(0, 1, 0), 30, 3, 1, 3, 0.5, null, true);
+                w.spawnParticle(Particle.ASH, base.clone().add(0, 3, 0), tipis(90), 5, 3, 5, 0, null, false);
+                w.spawnParticle(Particle.CRIMSON_SPORE, base.clone().add(0, 2, 0), tipis(40), 4, 2, 4, 0.01, null, false);
+                w.spawnParticle(Particle.LARGE_SMOKE, base, tipis(14), 3, 0.1, 3, 0.02, null, false);
+                w.spawnParticle(Particle.SOUL_FIRE_FLAME, base, 8, 3, 0.1, 3, 0.02, null, false);
+                w.spawnParticle(Particle.PORTAL, base.clone().add(0, 1, 0), tipis(30), 3, 1, 3, 0.5, null, false);
                 if (scene != null && t % 3 == 0) scene.pulse();
                 if (t % 10 == 0) debris.burst(w, around(t * 0.7, 3, 0), 3, ground, 0.15);
             }
@@ -928,7 +928,7 @@ final class KillAnim {
                 }
                 if (t == 58) {
                     halo.forEach(d -> {
-                        w.spawnParticle(Particle.BLOCK, d.getLocation(), 20, 0.2, 0.2, 0.2, 0.2, d.getBlock(), true);
+                        w.spawnParticle(Particle.BLOCK, d.getLocation(), 20, 0.2, 0.2, 0.2, 0.2, d.getBlock(), false);
                         d.remove();
                     });
                     halo.clear();
@@ -943,7 +943,7 @@ final class KillAnim {
             private void takeoff(World w, Location at) {
                 Location floor = at.clone();
                 floor.setY(base.getY());
-                w.spawnParticle(Particle.GUST_EMITTER_LARGE, floor, 2, 0.3, 0.1, 0.3, 0, null, true);
+                w.spawnParticle(Particle.GUST_EMITTER_LARGE, floor, 2, 0.3, 0.1, 0.3, 0, null, false);
                 w.playSound(floor, Sound.ENTITY_WIND_CHARGE_WIND_BURST, 2f, 0.8f);
                 leapBurst(w, floor);
                 debris.burst(w, floor, 16, ground, 0.4);
@@ -953,10 +953,10 @@ final class KillAnim {
             private void airHit(World w) {
                 Location at = base.clone().add(0, 7, 0);
                 hero.swing();
-                w.spawnParticle(Particle.EXPLOSION_EMITTER, at, 1, 0, 0, 0, 1, null, true);
-                w.spawnParticle(Particle.SWEEP_ATTACK, at, 12, 1, 1, 1, 0, null, true);
-                w.spawnParticle(Particle.CRIT, at, 120, 0.6, 0.6, 0.6, 1, null, true);
-                w.spawnParticle(Particle.SONIC_BOOM, at, 1, 0, 0, 0, 1, null, true);
+                w.spawnParticle(Particle.EXPLOSION_EMITTER, at, 1, 0, 0, 0, 1, null, false);
+                w.spawnParticle(Particle.SWEEP_ATTACK, at, 12, 1, 1, 1, 0, null, false);
+                w.spawnParticle(Particle.CRIT, at, 120, 0.6, 0.6, 0.6, 1, null, false);
+                w.spawnParticle(Particle.SONIC_BOOM, at, 1, 0, 0, 0, 1, null, false);
                 debris.burst(w, at, 20, red, 0.35);
                 w.playSound(base, Sound.ENTITY_PLAYER_ATTACK_CRIT, 2f, 0.5f);
                 burst(w, at);
@@ -965,8 +965,8 @@ final class KillAnim {
 
             private void charge(World w, Location at, int t) {
                 Location body = at.clone().add(0, 1, 0);
-                w.spawnParticle(Particle.ELECTRIC_SPARK, body, 30, 1, 1, 1, 0.3, null, true);
-                w.spawnParticle(Particle.REVERSE_PORTAL, body, 30, 0.2, 0.2, 0.2, 0.25, null, true);
+                w.spawnParticle(Particle.ELECTRIC_SPARK, body, 30, 1, 1, 1, 0.3, null, false);
+                w.spawnParticle(Particle.REVERSE_PORTAL, body, tipis(30), 0.2, 0.2, 0.2, 0.25, null, false);
                 leapTrail(w, at, t);
                 if (t % 8 == 0) {
                     double a = t * 0.9;
@@ -977,9 +977,9 @@ final class KillAnim {
             }
 
             private void crash(World w) {
-                w.spawnParticle(Particle.EXPLOSION_EMITTER, base, 2, 1, 0.2, 1, 0, null, true);
-                w.spawnParticle(Particle.BLOCK, base, 250, 1.8, 0.2, 1.8, 0.4, ground, true);
-                w.spawnParticle(Particle.CAMPFIRE_COSY_SMOKE, base, 30, 2, 0.2, 2, 0.03, null, true);
+                w.spawnParticle(Particle.EXPLOSION_EMITTER, base, 2, 1, 0.2, 1, 0, null, false);
+                w.spawnParticle(Particle.BLOCK, base, 250, 1.8, 0.2, 1.8, 0.4, ground, false);
+                w.spawnParticle(Particle.CAMPFIRE_COSY_SMOKE, base, 30, 2, 0.2, 2, 0.03, null, false);
                 leapBurst(w, base);
                 debris.burst(w, base, 40, ground, 0.55);
                 leapChunks(debris, w, base, 6);
@@ -998,12 +998,12 @@ final class KillAnim {
 
             private void impact(World w) {
                 Location mid = base.clone().add(0, 0.6, 0);
-                w.spawnParticle(Particle.EXPLOSION_EMITTER, mid, 8, 2.5, 0.5, 2.5, 0, null, true);
-                w.spawnParticle(Particle.BLOCK, mid, 400, 0.8, 0.4, 0.8, 0.6, red, true);
-                w.spawnParticle(Particle.BLOCK, base, 500, 3, 0.4, 3, 0.6, ground, true);
-                w.spawnParticle(Particle.SONIC_BOOM, mid, 4, 1.5, 0.5, 1.5, 0, null, true);
-                w.spawnParticle(Particle.SOUL, mid, 80, 1, 1, 1, 0.15, null, true);
-                w.spawnParticle(Particle.FLAME, mid, 300, 0.5, 0.3, 0.5, 0.5, null, true);
+                w.spawnParticle(Particle.EXPLOSION_EMITTER, mid, 8, 2.5, 0.5, 2.5, 0, null, false);
+                w.spawnParticle(Particle.BLOCK, mid, tipis(400), 0.8, 0.4, 0.8, 0.6, red, false);
+                w.spawnParticle(Particle.BLOCK, base, 500, 3, 0.4, 3, 0.6, ground, false);
+                w.spawnParticle(Particle.SONIC_BOOM, mid, 4, 1.5, 0.5, 1.5, 0, null, false);
+                w.spawnParticle(Particle.SOUL, mid, 80, 1, 1, 1, 0.15, null, false);
+                w.spawnParticle(Particle.FLAME, mid, 300, 0.5, 0.3, 0.5, 0.5, null, false);
                 for (int i = 0; i < 4; i++) w.strikeLightningEffect(around(i * Math.PI / 2, 2.5, 0));
                 w.playSound(base, Sound.ITEM_MACE_SMASH_GROUND_HEAVY, 2f, 0.5f);
                 w.playSound(base, Sound.BLOCK_ANVIL_LAND, 2f, 0.5f);
@@ -1038,17 +1038,17 @@ final class KillAnim {
                 for (int i = 0; i < 24; i++) {
                     double a = i * 0.55 + t * 0.3, r = 0.08 * i;
                     Location at = portal.clone().add(side.clone().multiply(Math.cos(a) * r)).add(0, Math.sin(a) * r, 0);
-                    w.spawnParticle(Particle.DUST, at, 2, 0.03, 0.03, 0.03, 0, new Particle.DustOptions(LEAP_COLORS[1 + i % 2], 1.8f), true);
+                    w.spawnParticle(Particle.DUST, at, tipis(2), 0.03, 0.03, 0.03, 0, new Particle.DustOptions(LEAP_COLORS[1 + i % 2], 1.8f), false);
                 }
-                w.spawnParticle(Particle.PORTAL, portal, 60, 0.6, 0.6, 0.6, 1.2, null, true);
+                w.spawnParticle(Particle.PORTAL, portal, tipis(60), 0.6, 0.6, 0.6, 1.2, null, false);
             }
 
             private void vanish(World w) {
                 lifts.put(victimId, 0.0);
                 fallen.remove();
-                w.spawnParticle(Particle.EXPLOSION_EMITTER, portal, 2, 0, 0, 0, 1, null, true);
-                w.spawnParticle(Particle.REVERSE_PORTAL, portal, 300, 0.5, 0.5, 0.5, 0.6, null, true);
-                w.spawnParticle(Particle.SONIC_BOOM, portal, 2, 0, 0, 0, 1, null, true);
+                w.spawnParticle(Particle.EXPLOSION_EMITTER, portal, 2, 0, 0, 0, 1, null, false);
+                w.spawnParticle(Particle.REVERSE_PORTAL, portal, tipis(300), 0.5, 0.5, 0.5, 0.6, null, false);
+                w.spawnParticle(Particle.SONIC_BOOM, portal, 2, 0, 0, 0, 1, null, false);
                 w.playSound(base, Sound.ENTITY_ENDERMAN_TELEPORT, 2f, 0.5f);
                 w.playSound(base, Sound.ENTITY_WARDEN_SONIC_BOOM, 1.5f, 0.8f);
                 debris.burst(w, portal, 30, crying, 0.5);
@@ -1153,7 +1153,7 @@ final class KillAnim {
             for (Iterator<Chunk> it = chunks.iterator(); it.hasNext(); ) {
                 Chunk c = it.next();
                 if (--c.life <= 0) {
-                    w.spawnParticle(Particle.BLOCK, c.d.getLocation(), 8, 0.1, 0.1, 0.1, 0.1, c.d.getBlock(), true);
+                    w.spawnParticle(Particle.BLOCK, c.d.getLocation(), 8, 0.1, 0.1, 0.1, 0.1, c.d.getBlock(), false);
                     c.d.remove();
                     it.remove();
                     continue;
@@ -1171,29 +1171,26 @@ final class KillAnim {
 
     private static final Color[] LEAP_COLORS = {Color.fromRGB(15, 5, 20), Color.fromRGB(150, 30, 220), Color.fromRGB(200, 0, 0)};
 
+    // Partikel hitam, ungu, merah dibuat tipis supaya player tidak tertutup
+    static int tipis(int amount) { return Math.max(1, amount / 10); }
+
     // Partikel tebal yang menyelimuti badan
     private static void storm(World w, Location at, int t) {
-        for (int i = 0; i < LEAP_COLORS.length; i++) {
-            double a = t * 0.5 + i * Math.PI * 2 / 3;
-            w.spawnParticle(Particle.DUST, at.clone().add(Math.cos(a) * 0.8, Math.sin(a * 0.7) * 0.8, Math.sin(a) * 0.8), 18, 0.35, 0.6, 0.35, 0, new Particle.DustOptions(LEAP_COLORS[i], 2.2f), true);
-        }
-        w.spawnParticle(Particle.LARGE_SMOKE, at, 8, 0.5, 0.7, 0.5, 0.02, null, true);
-        w.spawnParticle(Particle.REVERSE_PORTAL, at, 25, 0.5, 0.7, 0.5, 0.1, null, true);
-        w.spawnParticle(Particle.CRIT, at, 14, 0.7, 0.8, 0.7, 0.4, null, true);
-        w.spawnParticle(Particle.ENCHANTED_HIT, at, 10, 0.7, 0.8, 0.7, 0.4, null, true);
+        w.spawnParticle(Particle.CRIT, at, 3, 0.7, 0.8, 0.7, 0.4, null, false);
+        w.spawnParticle(Particle.ENCHANTED_HIT, at, 3, 0.7, 0.8, 0.7, 0.4, null, false);
     }
 
     // Ledakan partikel besar untuk setiap hantaman
     private static void burst(World w, Location at) {
         for (Color color : LEAP_COLORS) {
-            w.spawnParticle(Particle.DUST, at, 120, 1.2, 1.2, 1.2, 0, new Particle.DustOptions(color, 2.5f), true);
+            w.spawnParticle(Particle.DUST, at, tipis(120), 1.2, 1.2, 1.2, 0, new Particle.DustOptions(color, 2.5f), false);
         }
-        w.spawnParticle(Particle.EXPLOSION, at, 5, 0.8, 0.8, 0.8, 0, null, true);
-        w.spawnParticle(Particle.LARGE_SMOKE, at, 50, 0.4, 0.4, 0.4, 0.15, null, true);
-        w.spawnParticle(Particle.CRIT, at, 100, 0.4, 0.4, 0.4, 1, null, true);
-        w.spawnParticle(Particle.SOUL_FIRE_FLAME, at, 50, 0.2, 0.2, 0.2, 0.25, null, true);
-        w.spawnParticle(Particle.END_ROD, at, 40, 0.2, 0.2, 0.2, 0.25, null, true);
-        w.spawnParticle(Particle.SWEEP_ATTACK, at, 10, 1, 1, 1, 0, null, true);
+        w.spawnParticle(Particle.EXPLOSION, at, 5, 0.8, 0.8, 0.8, 0, null, false);
+        w.spawnParticle(Particle.LARGE_SMOKE, at, tipis(50), 0.4, 0.4, 0.4, 0.15, null, false);
+        w.spawnParticle(Particle.CRIT, at, 100, 0.4, 0.4, 0.4, 1, null, false);
+        w.spawnParticle(Particle.SOUL_FIRE_FLAME, at, 50, 0.2, 0.2, 0.2, 0.25, null, false);
+        w.spawnParticle(Particle.END_ROD, at, 40, 0.2, 0.2, 0.2, 0.25, null, false);
+        w.spawnParticle(Particle.SWEEP_ATTACK, at, 10, 1, 1, 1, 0, null, false);
     }
 
     // Jejak hitam, ungu dan merah mengelilingi badan pembunuh di udara
@@ -1201,26 +1198,26 @@ final class KillAnim {
         Location body = at.clone().add(0, 1, 0);
         for (int i = 0; i < LEAP_COLORS.length; i++) {
             double a = t * 0.9 + i * Math.PI * 2 / 3;
-            w.spawnParticle(Particle.DUST, body.clone().add(Math.cos(a) * 0.9, Math.sin(t * 0.5) * 0.4, Math.sin(a) * 0.9), 6, 0.08, 0.15, 0.08, 0, new Particle.DustOptions(LEAP_COLORS[i], 1.8f), true);
+            w.spawnParticle(Particle.DUST, body.clone().add(Math.cos(a) * 0.9, Math.sin(t * 0.5) * 0.4, Math.sin(a) * 0.9), tipis(6), 0.08, 0.15, 0.08, 0, new Particle.DustOptions(LEAP_COLORS[i], 1.8f), false);
         }
-        w.spawnParticle(Particle.REVERSE_PORTAL, body, 18, 0.3, 0.6, 0.3, 0.08, null, true);
-        w.spawnParticle(Particle.WITCH, body, 5, 0.35, 0.6, 0.35, 0, null, true);
-        w.spawnParticle(Particle.LARGE_SMOKE, body, 4, 0.2, 0.4, 0.2, 0.01, null, true);
+        w.spawnParticle(Particle.REVERSE_PORTAL, body, tipis(18), 0.3, 0.6, 0.3, 0.08, null, false);
+        w.spawnParticle(Particle.WITCH, body, tipis(5), 0.35, 0.6, 0.35, 0, null, false);
+        w.spawnParticle(Particle.LARGE_SMOKE, body, tipis(4), 0.2, 0.4, 0.2, 0.01, null, false);
     }
 
     // Ledakan tiga warna saat lepas landas dan mendarat
     private static void leapBurst(World w, Location at) {
         for (int i = 0; i < LEAP_COLORS.length; i++) {
             ring(w, at, 0.8 + i * 0.7, LEAP_COLORS[i]);
-            w.spawnParticle(Particle.DUST, at.clone().add(0, 0.5, 0), 40, 0.7, 0.4, 0.7, 0, new Particle.DustOptions(LEAP_COLORS[i], 2f), true);
+            w.spawnParticle(Particle.DUST, at.clone().add(0, 0.5, 0), tipis(40), 0.7, 0.4, 0.7, 0, new Particle.DustOptions(LEAP_COLORS[i], 2f), false);
         }
-        w.spawnParticle(Particle.PORTAL, at.clone().add(0, 0.5, 0), 60, 0.4, 0.3, 0.4, 0.9, null, true);
-        w.spawnParticle(Particle.SQUID_INK, at.clone().add(0, 0.3, 0), 20, 0.3, 0.1, 0.3, 0.15, null, true);
+        w.spawnParticle(Particle.PORTAL, at.clone().add(0, 0.5, 0), tipis(60), 0.4, 0.3, 0.4, 0.9, null, false);
+        w.spawnParticle(Particle.SQUID_INK, at.clone().add(0, 0.3, 0), tipis(20), 0.3, 0.1, 0.3, 0.15, null, false);
     }
 
     private static void leapChunks(Debris debris, World w, Location at, int amount) {
         for (Material m : new Material[] {Material.OBSIDIAN, Material.CRYING_OBSIDIAN, Material.REDSTONE_BLOCK}) {
-            debris.burst(w, at, amount, m.createBlockData(), 0.3);
+            debris.burst(w, at, Math.max(1, amount / 3), m.createBlockData(), 0.3);
         }
     }
 
@@ -1250,9 +1247,9 @@ final class KillAnim {
     }
 
     private static void ring(World w, Location center, double radius, Color color) {
-        for (int i = 0; i < 24; i++) {
-            double a = i * Math.PI / 12;
-            w.spawnParticle(Particle.DUST, center.clone().add(Math.cos(a) * radius, 0.15, Math.sin(a) * radius), 1, 0, 0, 0, 1, new Particle.DustOptions(color, 1.2f), true);
+        for (int i = 0; i < 8; i++) {
+            double a = i * Math.PI / 4;
+            w.spawnParticle(Particle.DUST, center.clone().add(Math.cos(a) * radius, 0.15, Math.sin(a) * radius), 1, 0, 0, 0, 1, new Particle.DustOptions(color, 1.2f), false);
         }
     }
 }
