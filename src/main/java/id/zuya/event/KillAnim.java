@@ -1,5 +1,6 @@
 package id.zuya.event;
 
+import io.papermc.paper.datacomponent.item.ResolvableProfile;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.*;
 import org.bukkit.block.data.BlockData;
@@ -40,7 +41,13 @@ final class KillAnim {
             && item.getItemMeta().getPersistentDataContainer().has(new NamespacedKey(plugin, "fist"));
     }
 
+    // Tinggi korban saat ini, supaya kamera korban bisa mengikutinya
+    private final Map<UUID, Double> lifts = new HashMap<>();
+
+    double lift(UUID victim) { return lifts.getOrDefault(victim, 0.0); }
+
     void clear() {
+        lifts.clear();
         scenes.forEach(Scene::clear);
         scenes.clear();
         spawned.forEach(Entity::remove);
@@ -665,9 +672,9 @@ final class KillAnim {
         return SWORD_BUILD + SWORD_IMPACT + 1;
     }
 
-    private static final int MACE_BUILD = 8, MACE_IMPACT = 124;
+    private static final int MACE_BUILD = 8, MACE_CRASH = 66, MACE_IMPACT = 104, MACE_GONE = 168, MACE_END = 232;
 
-    // Mace: dipukul ke udara, dihantam jatuh, lalu dihancurkan mace raksasa
+    // Mace: skin penuh (Java) dan armor stand (Bedrock) bergerak bersamaan
     private int mace(Location base, Vector forward, Doll prey, Doll hunter, ItemStack weapon,
                      Player victim, Player killer, List<Entity> mine) {
         Scene scene = scenes.size() < 4 ? new Scene(plugin, base) : null;
@@ -675,51 +682,93 @@ final class KillAnim {
         Material under = base.clone().subtract(0, 0.5, 0).getBlock().getType();
         BlockData ground = (under.isSolid() ? under : Material.STONE).createBlockData();
         BlockData red = Material.REDSTONE_BLOCK.createBlockData();
+        BlockData crying = Material.CRYING_OBSIDIAN.createBlockData();
+        UUID victimId = victim.getUniqueId();
+        hunter.stand.getEquipment().setItemInMainHand(null);
+
+        // Sumbu portal mengikuti arah panggung (kelipatan 90 derajat), di belakang korban
+        float yaw = Math.round(base.getYaw() / 90f) * 90f;
+        Vector axis = new Vector(-Math.sin(Math.toRadians(yaw)), 0, Math.cos(Math.toRadians(yaw)));
+        Vector side = new Vector(axis.getZ(), 0, -axis.getX());
+        Location portal = base.clone().subtract(axis.clone().multiply(4)).add(0, 2, 0);
+        double front = Math.atan2(forward.getZ(), forward.getX());
 
         new BukkitRunnable() {
+            private final class Actor {
+                final Doll doll;
+                final Mannequin model;
+
+                Actor(Doll doll, Player member, Location at) {
+                    this.doll = doll;
+                    model = at.getWorld().spawn(at, Mannequin.class, e -> {
+                        e.setVisibleByDefault(false);
+                        e.setPersistent(false);
+                        e.addScoreboardTag("zuyaevent");
+                        e.setInvulnerable(true);
+                        e.setGravity(false);
+                        e.setProfile(ResolvableProfile.resolvableProfile(member.getPlayerProfile()));
+                        e.setImmovable(true);
+                        e.setDescription(null);
+                    });
+                    keep(mine, model);
+                    for (Player p : at.getWorld().getPlayers()) {
+                        if (p.getUniqueId().getMostSignificantBits() == 0) continue;
+                        p.showEntity(plugin, model);
+                        p.hideEntity(plugin, doll.stand);
+                    }
+                }
+
+                // look = tolehan kepala dari arah badan
+                void move(Location at, Pose pose, float look, float pitch, double[] dollPose) {
+                    model.teleport(at);
+                    model.setPose(pose, true);
+                    model.setBodyYaw(at.getYaw());
+                    model.setRotation(at.getYaw() + look, pitch);
+                    doll.pose(dollPose, 0.45);
+                    doll.stand.teleport(at);
+                }
+
+                void hold(ItemStack item) {
+                    model.getEquipment().setItemInMainHand(item);
+                    doll.stand.getEquipment().setItemInMainHand(item);
+                }
+
+                void swing() { model.swingMainHand(); }
+
+                void remove() {
+                    model.remove();
+                    doll.stand.remove();
+                }
+            }
+
             int tick;
-            ItemDisplay giant;
+            Actor fallen, hero;
+            Location heroAt = base.clone().add(forward.clone().multiply(3.5));
             final Debris debris = new Debris(base, mine);
+            final List<BlockDisplay> halo = new ArrayList<>();
 
             @Override
             public void run() {
                 World w = base.getWorld();
+                if (tick == 0) {
+                    fallen = new Actor(prey, victim, base);
+                    hero = new Actor(hunter, killer, heroAt);
+                }
                 int t = tick++ - MACE_BUILD;
-                if (t < MACE_IMPACT) {
-                    victimMoves(t);
-                    hunterMoves(w, t);
-                }
-                if (t >= 0 && t < MACE_IMPACT) {
-                    w.spawnParticle(Particle.LARGE_SMOKE, base, 10, 2, 0.1, 2, 0.02);
-                    w.spawnParticle(Particle.FLAME, base, 8, 2.5, 0.1, 2.5, 0.02);
-                    w.spawnParticle(Particle.DUST, chest(t), 14, 0.4, 0.5, 0.4, 0, new Particle.DustOptions(Color.fromRGB(150, 0, 0), 2f));
-                }
                 debris.fly(w);
-                // percikan mengelilingi arena dan batu kecil terus pecah
-                if (t >= 0 && t < MACE_IMPACT) {
-                    for (int i = 0; i < 3; i++) {
-                        double a = t * 0.35 + i * Math.PI * 2 / 3;
-                        Location at = base.clone().add(Math.cos(a) * 3.5, (t % 30) * 0.1, Math.sin(a) * 3.5);
-                        w.spawnParticle(Particle.SOUL_FIRE_FLAME, at, 5, 0.1, 0.1, 0.1, 0.02);
-                        w.spawnParticle(Particle.ELECTRIC_SPARK, at, 6, 0.2, 0.2, 0.2, 0.2);
-                    }
-                    w.spawnParticle(Particle.BLOCK, base, 30, 3, 0.2, 3, 0.2, ground);
-                    w.spawnParticle(Particle.ASH, base.clone().add(0, 2, 0), 60, 4, 2, 4, 0);
-                    if (t > 46 && t % 6 == 0) debris.burst(w, base, 3, ground, 0.18);
-                }
-                if (t % 3 == 0) {
-                    if (scene != null) scene.pulse();
-                    if (giant != null && giant.isValid()) {
-                        for (Player p : w.getNearbyPlayers(base, 32)) {
-                            if (p.getUniqueId().getMostSignificantBits() != 0) continue;
-                            p.spawnParticle(Particle.LARGE_SMOKE, giant.getLocation(), 60, 1, 1.5, 1, 0);
-                        }
-                    }
-                }
+                if (t < MACE_GONE) victimMoves(w, t);
+                killerMoves(w, t);
+                ambience(w, t);
+                halo(w, t);
+                if (t >= MACE_IMPACT + 18 && t < MACE_GONE) swirl(w, t);
+                if (t == MACE_CRASH) crash(w);
                 if (t == MACE_IMPACT) impact(w);
-                if (t == MACE_IMPACT + 16 && scene != null) scene.shatter();
-                if (t >= MACE_IMPACT + 38) {
+                if (t == MACE_IMPACT + 12) openPortal(w);
+                if (t == MACE_GONE) vanish(w);
+                if (t == MACE_GONE + 24 && scene != null) scene.shatter();
+                if (t >= MACE_END) {
                     cancel();
+                    lifts.remove(victimId);
                     if (scene != null) {
                         scene.clear();
                         scenes.remove(scene);
@@ -729,191 +778,307 @@ final class KillAnim {
                 }
             }
 
-            // Tinggi korban: dilempar ke udara, lalu dihantam turun
-            private double lift(int t) {
-                if (t < 12) return 0;
-                if (t < 42) return 3.2 * Lens.ease((t - 12) / 14.0);
-                return 3.2 * (1 - Lens.ease((t - 42) / 4.0)) - 0.45 * Lens.ease((t - 44) / 3.0);
+            private Location face(Location at, Vector look) {
+                at.setDirection(look.clone().setY(0));
+                return at;
             }
 
-            private Location chest(int t) { return base.clone().add(0, 1.1 + lift(t), 0); }
-
-            // Korban terus meronta
-            private void victimMoves(int t) {
-                double[] pose = (t < 12 ? Doll.SCARED : Doll.LIFTED).clone();
-                double a = Math.sin(t * 1.1), b = Math.cos(t * 0.8);
-                pose[1] += a * 28;
-                pose[4] += b * 16;
-                pose[6] += a * 32;
-                pose[9] -= b * 32;
-                pose[12] += a * 38;
-                pose[15] -= a * 38;
-                boolean struck = (t >= 12 && t < 17) || (t >= 42 && t < 50);
-                prey.pose(struck ? Doll.HIT_A : pose, struck ? 0.8 : 0.5);
-                prey.stand.teleport(base.clone().add(Math.sin(t * 2.3) * 0.07, lift(t), Math.cos(t * 1.9) * 0.07));
-            }
-
-            private boolean airborne;
-
-            private void hunterMoves(World w, int t) {
-                double distance = 2.2, height = 0, speed = 0.5;
-                double[] pose = Doll.GUARD;
-                if (t < 12) { // ancang-ancang
-                    pose = Doll.WINDUP;
-                    distance = 2.2 - 1.0 * Lens.ease(t / 12.0);
-                } else if (t < 22) { // pukulan ke atas
-                    pose = Doll.LEAP;
-                    speed = 0.9;
-                    distance = 1.2;
-                    if (t == 12) launch(w);
-                } else if (t < 42) { // melompat di atas korban
-                    pose = t < 34 ? Doll.LEAP : Doll.WINDUP;
-                    distance = 1.2 - 0.5 * Lens.ease((t - 22) / 14.0);
-                    height = 5.5 * Lens.ease((t - 22) / 14.0);
-                    w.spawnParticle(Particle.GUST, base.clone().add(0, height, 0), 1, 0.3, 0.3, 0.3, 0);
-                } else if (t < 60) { // hantaman pertama
-                    pose = Doll.SLAM;
-                    speed = 0.9;
-                    distance = 0.9;
-                    height = 5.5 * (1 - Lens.ease((t - 42) / 4.0));
-                    if (t == 46) crater(w);
-                } else if (t < 78) { // mundur, korban tertanam
-                    pose = Doll.COLD;
-                    speed = 0.2;
-                    distance = 0.9 + 1.9 * Lens.ease((t - 60) / 14.0);
-                    if (t % 4 == 0) w.spawnParticle(Particle.BLOCK, chest(t), 30, 0.3, 0.3, 0.3, 0.1, red);
-                } else if (t < 90) { // pukul tanah, rantai mengikat
-                    pose = Doll.GROUND;
-                    speed = 0.8;
-                    distance = 2.6;
-                    height = -0.35;
-                    if (t == 80) bind(w);
-                } else if (t < 116) { // terbang, mace raksasa muncul
-                    pose = Doll.CALL;
-                    speed = 0.35;
-                    double up = Lens.ease((t - 90) / 18.0);
-                    distance = 2.6 - 1.2 * up;
-                    height = 6 * up;
-                    w.spawnParticle(Particle.SOUL_FIRE_FLAME, base.clone().add(forward.clone().multiply(distance)).add(0, height + 1, 0),
-                        16, 0.4, 0.6, 0.4, 0.05);
-                    if (t == 98) summon(w);
-                } else { // menukik bersama mace raksasa
-                    pose = Doll.SLAM;
-                    speed = 1;
-                    distance = 1.4;
-                    height = 6 * (1 - Lens.ease((t - 116) / 8.0));
-                    if (t == 118 && giant != null) move(giant, base.clone().add(0, 2.2, 0));
+            private void victimMoves(World w, int t) {
+                Location at = base.clone();
+                Pose pose = Pose.STANDING;
+                double[] dollPose = Doll.SCARED;
+                float look = 0, pitch = 0;
+                double lift = 0;
+                if (t < 24) { // menoleh panik
+                    look = (float) Math.sin(t * 0.55) * 55;
+                } else if (t < 58) { // terangkat tinggi
+                    lift = 6 * Lens.ease((t - 24) / 24.0);
+                    pitch = -35;
+                    dollPose = Doll.LIFTED;
+                } else if (t < MACE_CRASH) { // jatuh
+                    double fall = (t - 58) / (double) (MACE_CRASH - 58);
+                    lift = 6 * (1 - fall * fall);
+                    pose = Pose.FALL_FLYING;
+                    dollPose = Doll.LIMP;
+                } else if (t < MACE_IMPACT + 26) { // terbaring
+                    pose = Pose.SLEEPING;
+                    dollPose = Doll.LIMP;
+                } else { // tersedot ke portal dengan gaya renang
+                    double f = Lens.ease((t - MACE_IMPACT - 26) / (double) (MACE_GONE - MACE_IMPACT - 26));
+                    at.add(portal.clone().subtract(base).toVector().multiply(f));
+                    at.add(0, Math.sin(t * 0.4) * 0.15, 0);
+                    pose = Pose.SWIMMING;
+                    dollPose = (t / 4) % 2 == 0 ? Doll.STEP_R : Doll.STEP_L;
+                    w.spawnParticle(Particle.REVERSE_PORTAL, at.clone().add(0, 0.4, 0), 25, 0.5, 0.3, 0.5, 0.05);
+                    w.spawnParticle(Particle.WITCH, at.clone().add(0, 0.4, 0), 6, 0.4, 0.2, 0.4, 0);
                 }
-                hunter.pose(pose, speed);
-                Location to = base.clone().add(forward.clone().multiply(distance)).add(0, height, 0);
-                to.setDirection(forward.clone().multiply(-1));
-                hunter.stand.teleport(to);
-                boolean now = height > 0.4;
-                if (now) leapTrail(w, to, t);
-                if (now != airborne) {
-                    airborne = now;
-                    Location floor = to.clone();
-                    floor.setY(base.getY());
-                    leapBurst(w, floor);
-                    leapChunks(debris, w, floor, now ? 3 : 5);
-                    w.playSound(floor, now ? Sound.ENTITY_BREEZE_JUMP : Sound.ENTITY_IRON_GOLEM_ATTACK, 2f, 0.6f);
+                at.add(0, lift, 0);
+                lifts.put(victimId, at.getY() - base.getY());
+                Vector view = t >= MACE_IMPACT + 26 ? axis.clone().multiply(-1) : forward;
+                // Bedrock tidak punya pose tidur, jadi armor stand direbahkan rendah
+                fallen.move(face(at, view), pose, look, pitch, dollPose);
+                if (pose == Pose.SLEEPING) prey.stand.teleport(at.clone().subtract(0, 0.9, 0));
+            }
+
+            private void killerMoves(World w, int t) {
+                Location at;
+                Pose pose = Pose.STANDING;
+                double[] dollPose = Doll.GUARD;
+                float look = 0, pitch = 0;
+                Vector view = null;
+                if (t < 12) { // berjalan mendekat
+                    at = around(front, 3.5 - 1.5 * Math.max(0, t) / 12.0, 0);
+                    dollPose = (t & 4) == 0 ? Doll.STEP_R : Doll.STEP_L;
+                } else if (t < 24) { // jalan sambil jongkok mengitari korban
+                    at = around(front + Math.sin((t - 12) / 12.0 * Math.PI) * 1.3, 2, 0);
+                    pose = Pose.SNEAKING;
+                    dollPose = (t & 4) == 0 ? Doll.STEP_R : Doll.STEP_L;
+                } else if (t < 44) { // mengangkat korban
+                    at = around(front, 2, 0);
+                    dollPose = Doll.HOLD_UP;
+                    pitch = -50;
+                    if (t % 5 == 0 && t < 40) hero.swing();
+                } else if (t < 58) { // ambil mace, terbang dengan wind charge
+                    double f = Lens.ease((t - 46) / 12.0);
+                    at = around(front, 2 - 0.9 * f, 7 * f);
+                    if (t == 44) {
+                        hero.hold(weapon);
+                        w.playSound(base, Sound.ITEM_ARMOR_EQUIP_NETHERITE, 2f, 1f);
+                    }
+                    if (t == 46) takeoff(w, at);
+                    pose = t < 46 ? Pose.SNEAKING : Pose.FALL_FLYING;
+                    dollPose = t < 46 ? Doll.POCKET : Doll.LEAP;
+                    pitch = t < 46 ? 30 : -60;
+                } else if (t < MACE_CRASH) { // pukul korban di udara
+                    at = around(front, 1.1, 7);
+                    dollPose = Doll.KICK;
+                    pitch = 25;
+                    if (t == 58) airHit(w);
+                } else if (t < 92) { // melayang mengisi tenaga
+                    at = around(front + (t - MACE_CRASH) * 0.06, 1.1 + Math.sin((t - MACE_CRASH) * 0.12), 7.5);
+                    dollPose = Doll.CALL;
+                    pitch = 60;
+                    charge(w, at, t);
+                } else if (t < MACE_IMPACT) { // menukik
+                    double f = (t - 92) / (double) (MACE_IMPACT - 92);
+                    at = around(front, 1.1 - 0.3 * f, 7.5 * (1 - f * f * f));
+                    pose = Pose.SWIMMING;
+                    dollPose = Doll.SLAM;
+                    pitch = 75;
+                    if (t == 92) w.playSound(base, Sound.ITEM_MACE_SMASH_AIR, 2f, 0.6f);
+                    leapTrail(w, at, t);
+                    w.spawnParticle(Particle.FLAME, at, 40, 0.3, 0.8, 0.3, 0.08);
+                } else if (t < MACE_IMPACT + 12) { // berdiri di atas bekas hantaman
+                    if (t == MACE_IMPACT) hero.swing();
+                    at = around(front, 1.2, 0);
+                    pose = Pose.SNEAKING;
+                    dollPose = Doll.SLAM;
+                    pitch = 35;
+                } else if (t < MACE_GONE) { // mundur, melihat korban masuk portal
+                    at = around(front, 1.2 + 1.4 * Lens.ease((t - MACE_IMPACT - 12) / 20.0), 0);
+                    dollPose = Doll.HOLD_UP;
+                    if (t % 12 == 0) hero.swing();
+                } else { // menoleh, jongkok, lalu pergi
+                    int after = t - MACE_GONE;
+                    at = around(front, 2.6, 0);
+                    dollPose = Doll.STAND;
+                    if (after < 24) {
+                        look = (float) Math.sin(after / 24.0 * Math.PI * 2) * 65;
+                    } else if (after < 38) {
+                        pose = (after / 4) % 2 == 0 ? Pose.SNEAKING : Pose.STANDING;
+                        dollPose = Doll.COLD;
+                    } else {
+                        at.add(forward.clone().multiply((after - 38) * 0.12));
+                        pose = after < 52 ? Pose.SNEAKING : Pose.STANDING;
+                        dollPose = (after & 4) == 0 ? Doll.STEP_R : Doll.STEP_L;
+                        view = forward;
+                        if (after % 3 == 0) leapTrail(w, at, t);
+                    }
+                }
+                heroAt = at;
+                if (view == null) view = base.toVector().subtract(at.toVector());
+                if (view.clone().setY(0).lengthSquared() < 0.01) view = forward.clone().multiply(-1);
+                hero.move(face(at, view), pose, look, pitch, dollPose);
+            }
+
+            private Location around(double angle, double distance, double height) {
+                return base.clone().add(Math.cos(angle) * distance, height, Math.sin(angle) * distance);
+            }
+
+            // Efek terus-menerus: pusaran tiga warna, lingkaran di tanah, abu dan api
+            private void ambience(World w, int t) {
+                if (t < 0 || t >= MACE_GONE + 20) return;
+                for (int i = 0; i < LEAP_COLORS.length; i++) {
+                    double a = t * 0.25 + i * Math.PI * 2 / 3;
+                    for (int k = 0; k < 3; k++) {
+                        Location at = around(a + k * 0.18, 3.8, (t * 0.12 + k * 0.2 + i) % 5);
+                        w.spawnParticle(Particle.DUST, at, 3, 0.05, 0.05, 0.05, 0, new Particle.DustOptions(LEAP_COLORS[i], 2f));
+                    }
+                    if (t % 4 == i) ring(w, base, 2.2 + i * 1.1, LEAP_COLORS[i]);
+                }
+                w.spawnParticle(Particle.ASH, base.clone().add(0, 3, 0), 90, 5, 3, 5, 0);
+                w.spawnParticle(Particle.CRIMSON_SPORE, base.clone().add(0, 2, 0), 40, 4, 2, 4, 0.01);
+                w.spawnParticle(Particle.LARGE_SMOKE, base, 14, 3, 0.1, 3, 0.02);
+                w.spawnParticle(Particle.SOUL_FIRE_FLAME, base, 8, 3, 0.1, 3, 0.02);
+                w.spawnParticle(Particle.PORTAL, base.clone().add(0, 1, 0), 30, 3, 1, 3, 0.5);
+                if (scene != null && t % 3 == 0) scene.pulse();
+                if (t % 10 == 0) debris.burst(w, around(t * 0.7, 3, 0), 3, ground, 0.15);
+            }
+
+            // Cincin block melayang mengikuti korban saat terangkat
+            private void halo(World w, int t) {
+                if (t == 26) {
+                    BlockData[] kinds = {Material.OBSIDIAN.createBlockData(), crying, red};
+                    for (int i = 0; i < 15; i++) {
+                        BlockData data = kinds[i % 3];
+                        Location at = base.clone();
+                        at.setYaw(0);
+                        at.setPitch(0);
+                        BlockDisplay d = w.spawn(at, BlockDisplay.class, b -> {
+                            b.setPersistent(false);
+                            b.setBlock(data);
+                            b.setTransformation(new Transformation(new Vector3f(-0.2f), new Quaternionf(),
+                                new Vector3f(0.4f), new Quaternionf()));
+                            b.setTeleportDuration(2);
+                        });
+                        keep(mine, d);
+                        halo.add(d);
+                    }
+                }
+                if (t == 58) {
+                    halo.forEach(d -> {
+                        w.spawnParticle(Particle.BLOCK, d.getLocation(), 20, 0.2, 0.2, 0.2, 0.2, d.getBlock());
+                        d.remove();
+                    });
+                    halo.clear();
+                }
+                double height = lifts.getOrDefault(victimId, 0.0);
+                for (int i = 0; i < halo.size(); i++) {
+                    double a = t * 0.18 + i * Math.PI * 2 / halo.size();
+                    halo.get(i).teleport(around(a, 2.1, height * (0.5 + (i % 3) * 0.3) + 0.3));
                 }
             }
 
-            private void launch(World w) {
-                w.spawnParticle(Particle.BLOCK, base, 150, 0.8, 0.2, 0.8, 0.4, ground);
-                w.spawnParticle(Particle.GUST_EMITTER_SMALL, base, 3, 0.5, 0.2, 0.5, 0);
-                w.spawnParticle(Particle.CRIT, chest(12), 60, 0.4, 0.5, 0.4, 0.6);
-                for (int i = 1; i <= 3; i++) ring(w, base, i, Color.ORANGE);
-                w.playSound(base, Sound.ITEM_MACE_SMASH_AIR, 2f, 1f);
-                debris.burst(w, base, 14, ground, 0.35);
+            private void takeoff(World w, Location at) {
+                Location floor = at.clone();
+                floor.setY(base.getY());
+                w.spawnParticle(Particle.GUST_EMITTER_LARGE, floor, 2, 0.3, 0.1, 0.3, 0);
+                w.playSound(floor, Sound.ENTITY_WIND_CHARGE_WIND_BURST, 2f, 0.8f);
+                leapBurst(w, floor);
+                debris.burst(w, floor, 16, ground, 0.4);
+                leapChunks(debris, w, floor, 3);
             }
 
-            private void crater(World w) {
-                w.spawnParticle(Particle.EXPLOSION_EMITTER, base, 3, 1, 0.2, 1, 0);
-                w.spawnParticle(Particle.BLOCK, base, 350, 2.5, 0.3, 2.5, 0.4, ground);
-                w.spawnParticle(Particle.BLOCK, chest(46), 160, 0.4, 0.3, 0.4, 0.3, red);
-                w.spawnParticle(Particle.LAVA, base, 50, 2, 0.2, 2, 0);
-                for (int i = 1; i <= 5; i++) ring(w, base, i * 0.9, Color.RED);
-                w.playSound(base, Sound.ITEM_MACE_SMASH_GROUND_HEAVY, 2f, 0.8f);
-                w.playSound(base, Sound.ENTITY_GENERIC_EXPLODE, 1.5f, 0.6f);
+            private void airHit(World w) {
+                Location at = base.clone().add(0, 7, 0);
+                hero.swing();
+                w.spawnParticle(Particle.EXPLOSION_EMITTER, at, 1);
+                w.spawnParticle(Particle.SWEEP_ATTACK, at, 12, 1, 1, 1, 0);
+                w.spawnParticle(Particle.CRIT, at, 120, 0.6, 0.6, 0.6, 1);
+                w.spawnParticle(Particle.SONIC_BOOM, at, 1);
+                debris.burst(w, at, 20, red, 0.35);
+                w.playSound(base, Sound.ENTITY_PLAYER_ATTACK_CRIT, 2f, 0.5f);
+                w.playSound(base, Sound.ITEM_MACE_SMASH_GROUND, 2f, 1.2f);
+            }
+
+            private void charge(World w, Location at, int t) {
+                Location body = at.clone().add(0, 1, 0);
+                w.spawnParticle(Particle.ELECTRIC_SPARK, body, 30, 1, 1, 1, 0.3);
+                w.spawnParticle(Particle.REVERSE_PORTAL, body, 30, 0.2, 0.2, 0.2, 0.25);
+                leapTrail(w, at, t);
+                if (t % 8 == 0) {
+                    double a = t * 0.9;
+                    w.strikeLightningEffect(around(a, 5, 0));
+                    debris.burst(w, around(a, 4, 0), 6, ground, 0.25);
+                    w.playSound(base, Sound.ENTITY_WARDEN_HEARTBEAT, 2f, 0.8f + (t - MACE_CRASH) * 0.03f);
+                }
+            }
+
+            private void crash(World w) {
+                w.spawnParticle(Particle.EXPLOSION_EMITTER, base, 2, 1, 0.2, 1, 0);
+                w.spawnParticle(Particle.BLOCK, base, 250, 1.8, 0.2, 1.8, 0.4, ground);
+                w.spawnParticle(Particle.CAMPFIRE_COSY_SMOKE, base, 30, 2, 0.2, 2, 0.03);
+                leapBurst(w, base);
+                debris.burst(w, base, 40, ground, 0.55);
+                leapChunks(debris, w, base, 6);
+                w.playSound(base, Sound.ENTITY_GENERIC_EXPLODE, 2f, 0.7f);
                 w.playSound(base, Sound.BLOCK_DEEPSLATE_BREAK, 2f, 0.5f);
-                w.spawnParticle(Particle.CAMPFIRE_COSY_SMOKE, base, 50, 2.5, 0.2, 2.5, 0.03);
-                debris.burst(w, base, 30, ground, 0.5);
-                debris.burst(w, chest(46), 10, red, 0.3);
                 if (scene == null) return;
-                // retakan dan dua gelombang pilar
-                for (int i = 0; i < 8; i++) {
-                    double a = i * Math.PI / 4;
+                for (int i = 0; i < 10; i++) {
+                    double a = i * Math.PI / 5;
                     float x = (float) Math.cos(a), z = (float) Math.sin(a);
-                    scene.beam(Material.MAGMA_BLOCK, new Vector3f(0, 0.04f, 0), new Vector3f(x * 4.5f, 0.04f, z * 4.5f), 0.25f, 0, 4);
-                    scene.beam(Material.TUFF, new Vector3f(x * 2, 0, z * 2), new Vector3f(x * 2.3f, 1.3f, z * 2.3f), 0.6f, 2, 3);
-                    scene.beam(Material.POLISHED_BLACKSTONE, new Vector3f(x * 3.5f, 0, z * 3.5f), new Vector3f(x * 3.9f, 0.8f, z * 3.9f), 0.5f, 6, 3);
+                    scene.beam(Material.MAGMA_BLOCK, new Vector3f(x * 0.8f, 0.04f, z * 0.8f), new Vector3f(x * 4.5f, 0.04f, z * 4.5f), 0.22f, 0, 3);
+                    scene.beam(under.isSolid() ? under : Material.STONE, new Vector3f(x * 2.4f, -0.2f, z * 2.4f),
+                        new Vector3f(x * 3, 0.9f, z * 3), 0.8f, i % 3, 3);
                 }
-            }
-
-            private void bind(World w) {
-                if (scene != null) scene.chains(0.8f);
-                w.spawnParticle(Particle.BLOCK, base, 120, 1.5, 0.2, 1.5, 0.3, ground);
-                w.playSound(base, Sound.BLOCK_CHAIN_PLACE, 2f, 0.5f);
-                debris.burst(w, base, 12, ground, 0.35);
-                w.playSound(base, Sound.ENTITY_IRON_GOLEM_ATTACK, 2f, 0.6f);
-            }
-
-            private void summon(World w) {
-                Location sky = base.clone().add(0, 10, 0);
-                sky.setYaw(0);
-                sky.setPitch(0);
-                giant = w.spawn(sky, ItemDisplay.class, d -> {
-                    d.setPersistent(false);
-                    d.setItemStack(weapon);
-                    d.setItemDisplayTransform(ItemDisplay.ItemDisplayTransform.NONE);
-                    d.setBrightness(new Display.Brightness(15, 15));
-                    Quaternionf down = new Quaternionf().rotationTo(new Vector3f(-1, 1, 0).normalize(), new Vector3f(0, -1, 0));
-                    d.setTransformation(new Transformation(new Vector3f(), down, new Vector3f(6f), new Quaternionf()));
-                    d.setTeleportDuration(5);
-                });
-                keep(mine, giant);
-                w.spawnParticle(Particle.ELECTRIC_SPARK, sky, 150, 1.5, 1.5, 1.5, 0.4);
-                w.strikeLightningEffect(base.clone().add(4, 0, 0));
-                w.strikeLightningEffect(base.clone().add(-4, 0, 0));
-                w.playSound(base, Sound.ENTITY_WARDEN_ROAR, 2f, 0.7f);
-                debris.burst(w, base, 16, Material.MAGMA_BLOCK.createBlockData(), 0.4);
             }
 
             private void impact(World w) {
-                Location mid = base.clone().add(0, 0.8, 0);
-                prey.stand.remove();
-                w.spawnParticle(Particle.EXPLOSION_EMITTER, mid, 6, 2, 0.5, 2, 0);
-                w.spawnParticle(Particle.BLOCK, mid, 400, 0.6, 0.6, 0.6, 0.6, red);
+                Location mid = base.clone().add(0, 0.6, 0);
+                w.spawnParticle(Particle.EXPLOSION_EMITTER, mid, 8, 2.5, 0.5, 2.5, 0);
+                w.spawnParticle(Particle.BLOCK, mid, 400, 0.8, 0.4, 0.8, 0.6, red);
                 w.spawnParticle(Particle.BLOCK, base, 500, 3, 0.4, 3, 0.6, ground);
-                w.spawnParticle(Particle.DUST, mid, 250, 2, 1, 2, 0, new Particle.DustOptions(Color.RED, 2f));
-                w.spawnParticle(Particle.SOUL, mid, 60, 0.8, 1, 0.8, 0.1);
-                w.spawnParticle(Particle.SONIC_BOOM, mid, 4, 1, 0.5, 1, 0);
-                w.strikeLightningEffect(base);
+                w.spawnParticle(Particle.SONIC_BOOM, mid, 4, 1.5, 0.5, 1.5, 0);
+                w.spawnParticle(Particle.SOUL, mid, 80, 1, 1, 1, 0.15);
+                w.spawnParticle(Particle.FLAME, mid, 300, 0.5, 0.3, 0.5, 0.5);
+                for (int i = 0; i < 4; i++) w.strikeLightningEffect(around(i * Math.PI / 2, 2.5, 0));
                 w.playSound(base, Sound.ITEM_MACE_SMASH_GROUND_HEAVY, 2f, 0.5f);
                 w.playSound(base, Sound.BLOCK_ANVIL_LAND, 2f, 0.5f);
-                w.playSound(base, Sound.ENTITY_PLAYER_DEATH, 2f, 0.7f);
                 w.playSound(base, Sound.ENTITY_LIGHTNING_BOLT_THUNDER, 2f, 0.8f);
-                w.spawnParticle(Particle.LAVA, base, 100, 3, 0.3, 3, 0);
-                w.spawnParticle(Particle.FLAME, mid, 250, 0.5, 0.5, 0.5, 0.4);
-                w.spawnParticle(Particle.CAMPFIRE_COSY_SMOKE, base, 80, 3, 0.3, 3, 0.05);
-                debris.burst(w, base, 40, ground, 0.65);
-                debris.burst(w, mid, 20, red, 0.5);
-                debris.burst(w, base, 10, Material.MAGMA_BLOCK.createBlockData(), 0.55);
+                w.playSound(base, Sound.ENTITY_PLAYER_HURT, 2f, 0.6f);
+                debris.burst(w, base, 60, ground, 0.75);
+                debris.burst(w, base, 20, red, 0.6);
+                leapBurst(w, base);
+                leapChunks(debris, w, base, 8);
+                for (int i = 1; i <= 6; i++) ring(w, base, i, LEAP_COLORS[i % 3]);
+                if (scene != null) scene.shockwave();
+                Effects.finale(Style.MACE, scene, base, weapon);
+            }
+
+            private void openPortal(World w) {
+                w.playSound(base, Sound.BLOCK_END_PORTAL_SPAWN, 1.5f, 0.8f);
+                if (scene == null) return;
+                // cincin portal: dua lapis block di belakang korban
+                for (int i = 0; i < 16; i++) {
+                    double a = i * Math.PI / 8, b = (i + 1) * Math.PI / 8;
+                    for (int layer = 0; layer < 2; layer++) {
+                        float r = 1.8f + layer * 0.6f;
+                        scene.beam(layer == 0 ? Material.CRYING_OBSIDIAN : Material.OBSIDIAN,
+                            new Vector3f((float) Math.cos(a) * r, 2 + (float) Math.sin(a) * r, -4),
+                            new Vector3f((float) Math.cos(b) * r, 2 + (float) Math.sin(b) * r, -4), 0.45f - layer * 0.1f, i, 3);
+                    }
+                }
+            }
+
+            // Pusaran di tengah portal
+            private void swirl(World w, int t) {
+                for (int i = 0; i < 24; i++) {
+                    double a = i * 0.55 + t * 0.3, r = 0.08 * i;
+                    Location at = portal.clone().add(side.clone().multiply(Math.cos(a) * r)).add(0, Math.sin(a) * r, 0);
+                    w.spawnParticle(Particle.DUST, at, 2, 0.03, 0.03, 0.03, 0, new Particle.DustOptions(LEAP_COLORS[1 + i % 2], 1.8f));
+                }
+                w.spawnParticle(Particle.PORTAL, portal, 60, 0.6, 0.6, 0.6, 1.2);
+            }
+
+            private void vanish(World w) {
+                lifts.put(victimId, 0.0);
+                fallen.remove();
+                w.spawnParticle(Particle.EXPLOSION_EMITTER, portal, 2);
+                w.spawnParticle(Particle.REVERSE_PORTAL, portal, 300, 0.5, 0.5, 0.5, 0.6);
+                w.spawnParticle(Particle.SONIC_BOOM, portal, 2);
+                w.playSound(base, Sound.ENTITY_ENDERMAN_TELEPORT, 2f, 0.5f);
+                w.playSound(base, Sound.ENTITY_WARDEN_SONIC_BOOM, 1.5f, 0.8f);
+                debris.burst(w, portal, 30, crying, 0.5);
                 for (Player p : w.getNearbyPlayers(base, 24)) {
                     p.showTitle(net.kyori.adventure.title.Title.title(net.kyori.adventure.text.Component.empty(),
                         MiniMessage.miniMessage().deserialize("<dark_gray>" + victim.getName() + " <dark_red>dihancurkan <dark_gray>" + killer.getName())));
                 }
-                if (scene != null) scene.shockwave();
-                Effects.finale(Style.MACE, scene, base, weapon);
-                for (int i = 1; i <= 6; i++) ring(w, base, i, Color.ORANGE);
             }
         }.runTaskTimer(plugin, 1L, 1L);
-        return MACE_BUILD + MACE_IMPACT + 1;
+        return MACE_BUILD + MACE_GONE + 1;
     }
 
-    // Block pecah yang terlempar lalu hilang; dibatasi 90 sekaligus agar tidak berat
+    // Block pecah yang terlempar lalu hilang; dibatasi 140 sekaligus agar tidak berat
     private final class Debris {
         private final class Chunk {
             final BlockDisplay d;
@@ -933,7 +1098,7 @@ final class KillAnim {
 
         void burst(World w, Location from, int amount, BlockData data, double power) {
             ThreadLocalRandom r = ThreadLocalRandom.current();
-            for (int i = 0; i < amount && chunks.size() < 90; i++) {
+            for (int i = 0; i < amount && chunks.size() < 140; i++) {
                 Location at = from.clone().add(r.nextDouble(-0.8, 0.8), 0.3, r.nextDouble(-0.8, 0.8));
                 at.setYaw(0);
                 at.setPitch(0);

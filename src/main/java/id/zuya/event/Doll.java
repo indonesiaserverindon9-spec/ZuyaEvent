@@ -40,6 +40,12 @@ final class Doll {
     static final double[] STAB = {10,0,0, 16,-20,0, -92,-6,0, 25,0,-40, -45,0,4, 28,0,-4};
     static final double[] CALL = {-24,0,0, -8,0,0, -165,0,35, -165,0,-35, 0,0,9, 0,0,-9};
 
+    // Pose animasi mace
+    static final double[] HOLD_UP = {-20,0,0, -6,0,0, -172,0,8, -10,0,-12, -10,0,4, 12,0,-4};
+    static final double[] POCKET = {20,-15,0, 8,-15,0, 15,0,18, -20,0,-8, -4,0,3, 4,0,-3};
+    static final double[] KICK = {10,0,0, -14,0,0, -30,0,60, -30,0,-60, -85,0,2, 20,0,-4};
+    static final double[] LIMP = {30,10,8, -10,0,0, 10,0,55, 10,0,-55, -20,0,8, 10,0,-10};
+
     final ArmorStand stand;
     private final double[] now = STAND.clone();
 

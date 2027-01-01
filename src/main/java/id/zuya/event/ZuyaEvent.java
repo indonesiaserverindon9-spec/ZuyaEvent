@@ -1320,7 +1320,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
             double in = Lens.ease(t / 34.0), out = Lens.ease((t - (length > 102 ? 110 : 66)) / 36.0);
             double distance = 8.5 - 4.2 * in + (length > 102 ? 4.5 : 2.4) * out;
             double height = 3.2 - 1.8 * in + 1.1 * out;
-            Location eye = KillAnim.camera(focus, from + Math.PI * 2 / 3 * Lens.ease(t / (double) length), distance, height);
+            Location eye = KillAnim.camera(focus.clone().add(0, killAnim.lift(id), 0), from + Math.PI * 2 / 3 * Lens.ease(t / (double) length), distance, height);
             lens.look(p, eye);
         }, 0L, 1L);
         dying.put(id, new Dying(killer.getUniqueId(), at, mode, task));
