@@ -94,6 +94,16 @@ final class Scene {
         return d;
     }
 
+    // Hanya retakan rata di tanah, tanpa duri tinggi
+    void cracks() {
+        for (int i = 0; i < 9; i++) {
+            double a = i * Math.PI * 2 / 9;
+            beam(Material.REDSTONE_BLOCK, new Vector3f(0, 0.04f, 0),
+                new Vector3f((float) Math.cos(a) * 4.5f, 0.04f, (float) Math.sin(a) * 4.5f), 0.15f, i, 5);
+        }
+        origin.getWorld().playSound(origin, Sound.ENTITY_WARDEN_EMERGE, 1.2f, 1.4f);
+    }
+
     void build(Theme theme) {
         ThreadLocalRandom r = ThreadLocalRandom.current();
         // Retakan bercahaya menjalar dari tengah
@@ -132,7 +142,7 @@ final class Scene {
             float cx = (float) Math.cos(a) * 3.4f, cz = (float) Math.sin(a) * 3.4f;
             // rantai di jalur keluar dipasang tinggi supaya pembunuh lewat di bawahnya
             beam(chain, new Vector3f(cx, i % 2 == 0 || inPath(cx, cz) ? 3.2f : 0.2f, cz),
-                new Vector3f(0, height, 0), 0.6f, i * 2, 5);
+                new Vector3f(0, height, 0), 0.25f, i * 2, 5);
         }
         origin.getWorld().playSound(origin, Sound.ITEM_TRIDENT_HIT_GROUND, 2f, 0.5f);
     }
@@ -193,10 +203,10 @@ final class Scene {
             double a = i * Math.PI / 5;
             float x = (float) Math.cos(a) * 2.7f, z = (float) Math.sin(a) * 2.7f;
             if (inPath(x, z)) continue;
-            float height = 1.4f + (i % 3) * 0.35f; // pendek supaya kamera tidak terhalang
-            block(Material.POLISHED_BLACKSTONE, x, 0, z, 0.8f, height * 0.6f, 0.8f, i % 3);
-            block(Material.BLACKSTONE, x, height * 0.6f, z, 0.6f, height * 0.4f, 0.6f, 3 + i % 3);
-            block(Material.REDSTONE_BLOCK, x, height, z, 0.35f, 0.35f, 0.35f, 6 + i % 3);
+            float height = 0.5f + (i % 3) * 0.15f; // pendek supaya player tidak terhalang
+            block(Material.POLISHED_BLACKSTONE, x, 0, z, 0.35f, height * 0.6f, 0.35f, i % 3);
+            block(Material.BLACKSTONE, x, height * 0.6f, z, 0.28f, height * 0.4f, 0.28f, 3 + i % 3);
+            block(Material.REDSTONE_BLOCK, x, height, z, 0.18f, 0.18f, 0.18f, 6 + i % 3);
             lines.add(new Vector3f[] {facing.transform(new Vector3f(x, 0, z)), facing.transform(new Vector3f(x, height, z))});
         }
         origin.getWorld().playSound(origin, Sound.BLOCK_DEEPSLATE_BREAK, 2f, 0.5f);
