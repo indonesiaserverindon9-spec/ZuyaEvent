@@ -15,12 +15,11 @@ import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.kyori.adventure.title.Title;
 import org.bukkit.*;
 import org.bukkit.configuration.file.YamlConfiguration;
-import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Firework;
-import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Mannequin;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.Pose;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.inventory.EntityEquipment;
@@ -305,13 +304,7 @@ final class Extras implements Listener {
             Player member = Bukkit.getPlayer(id);
             if (member == null) return;
             at.getChunk().addPluginChunkTicket(plugin);
-            for (boolean bedrock : new boolean[] {false, true}) {
-                Entity figure = figure(at, member, true, bedrock);
-                spawned.add(figure);
-                for (Player viewer : w.getPlayers()) {
-                    if ((viewer.getUniqueId().getMostSignificantBits() == 0) == bedrock) viewer.showEntity(plugin, figure);
-                }
-            }
+            spawned.add(figure(at, member));
         });
         introFigures.put(purge, spawned);
 
@@ -416,7 +409,7 @@ final class Extras implements Listener {
         stopCamera(purge);
 
         List<Entity> spawned = new ArrayList<>();
-        List<Doll> dolls = new ArrayList<>();
+        List<Mannequin> models = new ArrayList<>();
         List<Location> spots = new ArrayList<>();
         List<Boolean> livings = new ArrayList<>();
         double facing = Math.toRadians(center.getYaw() + 90);
@@ -426,17 +419,22 @@ final class Extras implements Listener {
         for (int i = 0; i < winners.size(); i++) {
             Player member = Bukkit.getPlayer(winners.get(i));
             if (member == null) continue;
-            boolean living = !member.isDead() && member.getGameMode() != GameMode.SPECTATOR;
+            boolean living = !member.isDead() && member.getGameMode() != GameMode.SPECTATOR
+                && member.getWorld().equals(w);
             // ketua paling depan, anggota lain sedikit di belakang
             Location at = center.clone().add(right.clone().multiply(offsets[i % offsets.length]))
-                .add(forward.clone().multiply(i == 0 ? 0 : -0.8)).add(0, living ? 0 : 1.2, 0);
-            ItemStack hand = living ? member.getInventory().getItemInMainHand() : null;
-            if (living && hand.getType().isAir()) hand = new ItemStack(Material.DIAMOND_SWORD);
-            Doll doll = new Doll(at, member, hand, living ? Color.fromRGB(25, 25, 25) : Color.fromRGB(120, 120, 130));
-            doll.stand.customName(mm(living ? "<red><bold>" + member.getName() : "<gray>☠ " + member.getName()));
-            doll.stand.setCustomNameVisible(true);
-            spawned.add(doll.stand);
-            dolls.add(doll);
+                .add(forward.clone().multiply(i == 0 ? 0 : -0.8));
+            Mannequin model = (Mannequin) figure(at, member);
+            EntityEquipment gear = model.getEquipment();
+            if (!living) { // anggota yang gugur: tanpa barang, hanya skin
+                gear.clear();
+                model.customName(mm("<gray>☠ " + member.getName()));
+            } else {
+                model.customName(mm("<red><bold>" + member.getName()));
+                if (gear.getItemInMainHand().getType().isAir()) gear.setItemInMainHand(new ItemStack(Material.DIAMOND_SWORD));
+            }
+            spawned.add(model);
+            models.add(model);
             spots.add(at);
             livings.add(living);
         }
@@ -460,38 +458,40 @@ final class Extras implements Listener {
                 stopCamera(purge);
                 return;
             }
-            for (int i = 0; i < dolls.size(); i++) {
-                Doll doll = dolls.get(i);
-                Location spot = spots.get(i);
-                double breathe = Math.sin(now / 9.0 + i) * 2.5;
-                if (!livings.get(i)) { // arwah anggota yang gugur melayang
-                    Location at = spot.clone().add(0, Math.sin(now / 10.0 + i) * 0.25, 0);
-                    doll.pose(Doll.COLD, 0.1);
-                    doll.stand.teleport(at);
-                    if (now % 4 == 0) w.spawnParticle(Particle.SOUL, at.clone().add(0, 0.8, 0), 2, 0.25, 0.5, 0.25, 0.01);
+            for (int i = 0; i < models.size(); i++) {
+                Mannequin model = models.get(i);
+                Location at = spots.get(i).clone();
+                if (!livings.get(i)) { // gugur: bangkit dari tanah lalu melayang
+                    double rise = Lens.ease((now - 20) / 50.0);
+                    at.add(0, -0.4 + 1.9 * rise + Math.sin(now / 10.0 + i) * 0.2 * rise, 0);
+                    model.teleport(at);
+                    model.setBodyYaw(at.getYaw());
+                    model.setRotation(at.getYaw(), 10);
+                    if (now % 5 == 0) w.spawnParticle(Particle.END_ROD, at, 2, 0.25, 0.1, 0.25, 0.01);
                     continue;
                 }
                 // berjalan maju dari belakang, berhenti, lalu berpose
                 double walk = 1 - Lens.ease(now / 45.0);
-                doll.stand.teleport(spot.clone().subtract(forward.clone().multiply(walk * 3)));
-                double[] pose;
-                if (now < 42) pose = (now / 7 + i) % 2 == 0 ? Doll.STEP_R : Doll.STEP_L;
-                else if (now < 62 + i * 8) pose = Doll.COLD;
-                else pose = i == 0 ? Doll.RAISE : i % 2 == 1 ? Doll.KNEEL : Doll.SHOULDER;
-                double[] alive = pose.clone();
-                alive[0] += breathe;
-                alive[6] += breathe;
-                doll.pose(alive, now < 42 ? 0.3 : 0.14);
-                if (i != 0 && now >= 62 + i * 8 && i % 2 == 1) {
-                    doll.stand.teleport(spot.clone().subtract(0, 0.4 * Lens.ease((now - 62 - i * 8) / 10.0), 0));
+                at.subtract(forward.clone().multiply(walk * 3));
+                float pitch = 0;
+                if (now >= 70) {
+                    if (i == 0) { // ketua menengadah sambil mengayun senjata
+                        pitch = -30;
+                        if (now % 20 == 0) model.swingMainHand();
+                    } else if (now == 70 + i * 6) {
+                        if (i % 2 == 1) model.setPose(Pose.SNEAKING, true); // hormat
+                        else model.swingMainHand();
+                    }
                 }
+                model.teleport(at);
+                model.setBodyYaw(at.getYaw());
+                model.setRotation(at.getYaw(), pitch);
             }
             if (now == 70) { // ketua mengangkat senjata, petir menyambar di belakang
                 Location behind = center.clone().subtract(forward.clone().multiply(4));
                 w.strikeLightningEffect(behind);
-                w.spawnParticle(Particle.LARGE_SMOKE, center, 120, 2, 0.3, 2, 0.05);
             }
-            if (now % 3 == 0) w.spawnParticle(Particle.ASH, center.clone().add(0, 2, 0), 40, 4, 2, 4, 0);
+            if (now % 6 == 0) w.spawnParticle(Particle.ASH, center.clone().add(0, 2, 0), 8, 4, 2, 4, 0);
 
             // kamera: rendah dari depan, mengitari, lalu naik menjauh
             double angle = facing - 0.9 + 1.8 * Lens.ease(now / 182.0);
@@ -506,34 +506,20 @@ final class Extras implements Listener {
         return true;
     }
 
-    // Java melihat mannequin, Bedrock melihat armor stand berkepala pemain
-    private Entity figure(Location at, Player member, boolean living, boolean bedrock) {
-        Class<? extends LivingEntity> type = bedrock ? ArmorStand.class : Mannequin.class;
-        return at.getWorld().spawn(at, type, e -> {
-            e.setVisibleByDefault(false);
-            e.setPersistent(false);
-            e.addScoreboardTag("zuyaevent");
-            e.setInvulnerable(true);
-            e.setGravity(false);
-            e.customName(mm(living ? "<green><bold>" + member.getName() : "<gray>☠ " + member.getName()));
-            e.setCustomNameVisible(true);
-            if (e instanceof Mannequin m) {
-                m.setProfile(ResolvableProfile.resolvableProfile(member.getPlayerProfile()));
-                m.setImmovable(true);
-                m.setDescription(null);
-            }
-            EntityEquipment gear = e.getEquipment();
-            if (living) {
-                gear.setArmorContents(member.getInventory().getArmorContents());
-                gear.setItemInMainHand(member.getInventory().getItemInMainHand());
-            }
-            if (e instanceof ArmorStand stand) {
-                stand.setArms(true);
-                stand.setBasePlate(false);
-                ItemStack head = new ItemStack(Material.PLAYER_HEAD);
-                head.editMeta(SkullMeta.class, meta -> meta.setOwningPlayer(member));
-                gear.setHelmet(head);
-            }
+    private Entity figure(Location at, Player member) {
+        return at.getWorld().spawn(at, Mannequin.class, m -> {
+            m.setPersistent(false);
+            m.addScoreboardTag("zuyaevent");
+            m.setInvulnerable(true);
+            m.setGravity(false);
+            m.customName(mm("<green><bold>" + member.getName()));
+            m.setCustomNameVisible(true);
+            m.setProfile(ResolvableProfile.resolvableProfile(member.getPlayerProfile()));
+            m.setImmovable(true);
+            m.setDescription(null);
+            EntityEquipment gear = m.getEquipment();
+            gear.setArmorContents(member.getInventory().getArmorContents());
+            gear.setItemInMainHand(member.getInventory().getItemInMainHand());
         });
     }
 

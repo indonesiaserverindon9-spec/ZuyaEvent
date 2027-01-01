@@ -200,6 +200,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
                 }
                 msg(p, "<green>Animasi kill di world biasa: " + (on("world-kill-animasi") ? "ON" : "<red>OFF"));
             }
+            case "tes" -> TesMannequin.run(this, p);
             case "fist" -> {
                 Player target = args.length > 1 ? Bukkit.getPlayerExact(args[1]) : p;
                 if (target == null) msg(p, "<red>Player tidak online.");
@@ -329,7 +330,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
             String second = args.length > 2 ? args[1].toLowerCase(Locale.ROOT) : "";
             if (args.length == 1) {
                 options = List.of("uhc", "purge", "allow", "blacklist", "pulangkan",
-                    "menang", "bunuh", "heal", "invsee", "effect", "loot", "tunggu", "fist", "animkill");
+                    "menang", "bunuh", "heal", "invsee", "effect", "loot", "tunggu", "fist", "animkill", "tes");
             } else if (args.length == 2) {
                 options = switch (first) {
                     case "uhc" -> List.of("start", "stop", "open", "close", "setevent", "mode", "set",
@@ -1320,13 +1321,29 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
             double in = Lens.ease(t / 34.0), out = Lens.ease((t - (length > 102 ? 110 : 66)) / 36.0);
             double distance = 8.5 - 4.2 * in + (length > 102 ? 4.5 : 2.4) * out;
             double height = 3.2 - 1.8 * in + 1.1 * out;
-            Location eye = KillAnim.camera(focus.clone().add(0, killAnim.lift(id), 0), from + Math.PI * 2 / 3 * Lens.ease(t / (double) length), distance, height);
+            Location eye = killAnim.firstPerson(id);
+            if (eye == null) eye = KillAnim.camera(focus.clone().add(0, killAnim.lift(id), 0),
+                from + Math.PI * 2 / 3 * Lens.ease(t / (double) length), distance, height);
             lens.look(p, eye);
         }, 0L, 1L);
         dying.put(id, new Dying(killer.getUniqueId(), at, mode, task));
     }
 
+    // Totem pecah karena pemain: arwah korban naik
+    @EventHandler(priority = org.bukkit.event.EventPriority.MONITOR, ignoreCancelled = true)
+    public void onTotem(org.bukkit.event.entity.EntityResurrectEvent e) {
+        if (!(e.getEntity() instanceof Player victim) || victim.getLastDamageCause() == null
+                || !(victim.getLastDamageCause().getDamageSource().getCausingEntity() instanceof Player killer)
+                || killer == victim) return;
+        boolean uhc = inEvent(victim) && inEvent(killer) && on("kill-animasi");
+        boolean purge = inPurge(victim) && inPurge(killer) && on("purge-kill-animasi");
+        boolean world = on("world-kill-animasi") && !eventWorld(victim.getWorld())
+            && !hasSession(victim) && !hasSession(killer);
+        if (uhc || purge || world) killAnim.ghost(victim);
+    }
+
     private void dropRig(Player p) {
+        p.removePotionEffect(PotionEffectType.BLINDNESS);
         p.resetPlayerTime();
         p.removePotionEffect(PotionEffectType.RESISTANCE);
         PotionEffect before = oldResistance.remove(p.getUniqueId());

@@ -117,7 +117,13 @@ final class Scene {
                 point = next;
             }
         }
-        // Duri raksasa menyembul dan condong ke korban
+        spikes(theme);
+        origin.getWorld().playSound(origin, Sound.ENTITY_WARDEN_EMERGE, 1.2f, 1.4f);
+        origin.getWorld().playSound(origin, Sound.BLOCK_DEEPSLATE_BREAK, 2f, 0.5f);
+    }
+
+    // Duri raksasa menyembul dan condong ke korban, jalan keluar pembunuh tetap kosong
+    void spikes(Theme theme) {
         for (int i = 0; i < 9; i++) {
             double a = i * Math.PI * 2 / 9 + 0.35;
             float cos = (float) Math.cos(a), sin = (float) Math.sin(a);
@@ -130,8 +136,6 @@ final class Scene {
             beam(theme.rock, mid, new Vector3f(foot).lerp(tip, 0.82f), 0.5f, 8 + i, 4);
             beam(theme.core, new Vector3f(foot).lerp(tip, 0.82f), tip, 0.22f, 11 + i, 3);
         }
-        origin.getWorld().playSound(origin, Sound.ENTITY_WARDEN_EMERGE, 1.2f, 1.4f);
-        origin.getWorld().playSound(origin, Sound.BLOCK_DEEPSLATE_BREAK, 2f, 0.5f);
     }
 
     // Rantai dari duri mengikat korban di udara
@@ -152,10 +156,10 @@ final class Scene {
         for (Player p : origin.getWorld().getNearbyPlayers(origin, 32)) {
             if (p.getUniqueId().getMostSignificantBits() != 0) continue;
             for (Vector3f[] line : lines) {
-                for (int i = 0; i <= 5; i++) {
-                    Vector3f at = new Vector3f(line[0]).lerp(line[1], i / 5f);
+                for (int i = 0; i <= 1; i++) {
+                    Vector3f at = new Vector3f(line[0]).lerp(line[1], i);
                     p.spawnParticle(Particle.DUST, origin.clone().add(at.x, at.y, at.z), 1,
-                        new Particle.DustOptions(Color.fromRGB(120, 0, 10), 1.8f));
+                        new Particle.DustOptions(Color.fromRGB(120, 0, 10), 0.8f));
                 }
             }
         }
@@ -197,16 +201,16 @@ final class Scene {
         }
     }
 
-    // Pilar batu naik mengelilingi korban
+    // Pilar batu besar naik mengelilingi korban
     void pillars() {
         for (int i = 0; i < 10; i++) {
             double a = i * Math.PI / 5;
-            float x = (float) Math.cos(a) * 2.7f, z = (float) Math.sin(a) * 2.7f;
+            float x = (float) Math.cos(a) * 3.4f, z = (float) Math.sin(a) * 3.4f;
             if (inPath(x, z)) continue;
-            float height = 0.5f + (i % 3) * 0.15f; // pendek supaya player tidak terhalang
-            block(Material.POLISHED_BLACKSTONE, x, 0, z, 0.35f, height * 0.6f, 0.35f, i % 3);
-            block(Material.BLACKSTONE, x, height * 0.6f, z, 0.28f, height * 0.4f, 0.28f, 3 + i % 3);
-            block(Material.REDSTONE_BLOCK, x, height, z, 0.18f, 0.18f, 0.18f, 6 + i % 3);
+            float height = 2.6f + (i % 3) * 0.5f;
+            block(Material.POLISHED_BLACKSTONE, x, 0, z, 0.8f, height * 0.6f, 0.8f, i % 3);
+            block(Material.BLACKSTONE, x, height * 0.6f, z, 0.6f, height * 0.4f, 0.6f, 3 + i % 3);
+            block(Material.REDSTONE_BLOCK, x, height, z, 0.35f, 0.35f, 0.35f, 6 + i % 3);
             lines.add(new Vector3f[] {facing.transform(new Vector3f(x, 0, z)), facing.transform(new Vector3f(x, height, z))});
         }
         origin.getWorld().playSound(origin, Sound.BLOCK_DEEPSLATE_BREAK, 2f, 0.5f);
