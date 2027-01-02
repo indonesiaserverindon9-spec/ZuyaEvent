@@ -9,6 +9,9 @@ commands:
     permission: zuyaevent.admin
   event:
     description: Gabung event
+  bedwars:
+    description: Bed Wars
+    aliases: [bw]
 permissions:
   zuyaevent.admin:
     default: op
