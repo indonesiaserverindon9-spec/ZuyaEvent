@@ -215,9 +215,15 @@ final class Extras implements Listener {
         }
     }
 
+    // Armor terakhir sebelum mati, dipakai mannequin di animasi menang
+    private final Map<UUID, ItemStack[]> lastArmor = new HashMap<>();
+
     @EventHandler(priority = EventPriority.LOWEST)
     public void onDeath(PlayerDeathEvent e) {
         Player victim = e.getEntity();
+        ItemStack[] worn = victim.getInventory().getArmorContents();
+        lastArmor.put(victim.getUniqueId(), Arrays.stream(worn)
+            .map(item -> item == null ? null : item.clone()).toArray(ItemStack[]::new));
         Player killer = victim.getKiller();
         hits.remove(victim.getUniqueId());
         if (killer != null && killer != victim && plugin.fighting(victim) && plugin.fighting(killer)) {
@@ -427,7 +433,9 @@ final class Extras implements Listener {
             Mannequin model = (Mannequin) figure(at, member);
             EntityEquipment gear = model.getEquipment();
             if (!living) { // anggota yang gugur: tanpa barang, hanya skin
-                gear.clear();
+                gear.clear(); // tanpa senjata, armor saat mati tetap dipakai
+                ItemStack[] worn = lastArmor.get(member.getUniqueId());
+                if (worn != null) gear.setArmorContents(worn);
                 model.customName(mm("<gray>☠ " + member.getName()));
             } else {
                 model.customName(mm("<red><bold>" + member.getName()));

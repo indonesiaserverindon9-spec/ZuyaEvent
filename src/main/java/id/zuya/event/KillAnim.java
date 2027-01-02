@@ -55,9 +55,15 @@ final class KillAnim {
 
     Location firstPerson(UUID victim) { return views.get(victim); }
 
+    // Kamera Mace lebih dekat daripada jurus lain
+    private final Set<UUID> closeUp = new HashSet<>();
+
+    double zoom(UUID victim) { return closeUp.contains(victim) ? 0.68 : 1; }
+
     void clear() {
         lifts.clear();
         views.clear();
+        closeUp.clear();
         scenes.forEach(Scene::clear);
         scenes.clear();
         spawned.forEach(Entity::remove);
@@ -121,6 +127,8 @@ final class KillAnim {
         Vector forward = front;
 
         if (style == Style.SWORD) return sword(base, forward, prey, hunter, weapon, victim, killer, mine);
+        closeUp.remove(victim.getUniqueId());
+        if (style == Style.MACE) closeUp.add(victim.getUniqueId());
         if (style == Style.MACE) return mace(base, forward, prey, hunter, weapon, victim, killer, mine);
 
         List<ItemDisplay> blades = new ArrayList<>();
@@ -656,7 +664,6 @@ final class KillAnim {
         Location start = victim.getLocation();
         start.setPitch(0);
         Mannequin soul = puppet(start, victim, null, mine);
-        soul.getEquipment().clear();
         new BukkitRunnable() {
             int t;
 
@@ -1792,6 +1799,56 @@ final class KillAnim {
             Location heroAt = base.clone().add(forward.clone().multiply(3.5));
             final Debris debris = new Debris(base, mine);
             final List<BlockDisplay> halo = new ArrayList<>();
+            final List<BlockDisplay> sheet = new ArrayList<>();
+
+            // Permukaan portal biru: lembaran kaca tipis disusun melingkar di dalam cincin
+            private void fillPortal(World w) {
+                BlockData glass = Material.BLUE_STAINED_GLASS.createBlockData();
+                for (int i = 0; i < 12; i++) {
+                    double y = -1.65 + i * 0.275;
+                    float width = (float) (2 * Math.sqrt(Math.max(0, 1.75 * 1.75 - (y + 0.14) * (y + 0.14))));
+                    float sx = (float) (Math.abs(side.getX()) * width + Math.abs(axis.getX()) * 0.06);
+                    float sz = (float) (Math.abs(side.getZ()) * width + Math.abs(axis.getZ()) * 0.06);
+                    Location at = portal.clone().add(0, y, 0);
+                    at.setYaw(0);
+                    at.setPitch(0);
+                    BlockDisplay d = w.spawn(at, BlockDisplay.class, b -> {
+                        b.setPersistent(false);
+                        b.setBlock(glass);
+                        b.setBrightness(new Display.Brightness(15, 15));
+                        b.setTransformation(new Transformation(new Vector3f(-sx / 2, 0, -sz / 2), new Quaternionf(),
+                            new Vector3f(sx, 0.275f, sz), new Quaternionf()));
+                    });
+                    keep(mine, d);
+                    sheet.add(d);
+                }
+                w.playSound(base, Sound.BLOCK_PORTAL_TRIGGER, 1f, 1.4f);
+            }
+
+            // Efek tambahan, sengaja jauh dari badan
+            private void effects(World w, int t) {
+                if (t >= 46 && t < MACE_CRASH) { // jejak kejaran pembunuh
+                    w.spawnParticle(Particle.CLOUD, heroAt.clone().add(0, -0.3, 0), 2, 0.1, 0.1, 0.1, 0.02);
+                    w.spawnParticle(Particle.ELECTRIC_SPARK, heroAt.clone().add(0, 0.2, 0), 4, 0.3, 0.3, 0.3, 0.1);
+                }
+                if (t == 44) w.strikeLightningEffect(base.clone().add(side.clone().multiply(3)));
+                if (t >= MACE_CRASH && t < MACE_CRASH + 10) { // gelombang kejut di tanah
+                    double r = 1 + (t - MACE_CRASH) * 0.6;
+                    for (int i = 0; i < 20; i++) {
+                        double a = i * Math.PI / 10;
+                        w.spawnParticle(Particle.END_ROD, base.clone().add(Math.cos(a) * r, 0.15, Math.sin(a) * r), 1, 0, 0, 0, 0);
+                    }
+                }
+                if (t >= MACE_IMPACT + 30 && t < MACE_GONE + 24 && t % 3 == 0) { // percikan di tepi portal
+                    double a = t * 0.5;
+                    for (int i = 0; i < 2; i++, a += Math.PI) {
+                        Location edge = portal.clone().add(side.clone().multiply(Math.cos(a) * 2.2)).add(0, Math.sin(a) * 2.2, 0);
+                        w.spawnParticle(Particle.ELECTRIC_SPARK, edge, 6, 0.15, 0.15, 0.15, 0.1);
+                        w.spawnParticle(Particle.SOUL_FIRE_FLAME, edge, 2, 0.1, 0.1, 0.1, 0.02);
+                    }
+                }
+                if (t >= MACE_IMPACT + 30 && t < MACE_GONE && t % 20 == 0) w.playSound(base, Sound.BLOCK_PORTAL_AMBIENT, 1f, 1.5f);
+            }
 
             @Override
             public void run() {
@@ -1812,7 +1869,10 @@ final class KillAnim {
                     storm(w, base.clone().add(0, 1 + lifts.getOrDefault(victimId, 0.0), 0), t);
                     if (t % 2 == 0) storm(w, heroAt.clone().add(0, 1, 0), t + 7);
                 }
-                if (t >= MACE_IMPACT + 18 && t < MACE_GONE) swirl(w, t);
+                if (t >= MACE_IMPACT + 18 && t < MACE_GONE + 24) swirl(w, t);
+                if (t == MACE_IMPACT + 30) fillPortal(w);
+                if (t == MACE_GONE + 24) sheet.forEach(Entity::remove);
+                effects(w, t);
                 if (t == MACE_CRASH) crash(w);
                 if (t == MACE_IMPACT) impact(w);
                 if (t == MACE_IMPACT + 12) openPortal(w);
@@ -2153,9 +2213,8 @@ final class KillAnim {
                 for (int i = 0; i < 24; i++) {
                     double a = i * 0.55 + t * 0.3, r = 0.08 * i;
                     Location at = portal.clone().add(side.clone().multiply(Math.cos(a) * r)).add(0, Math.sin(a) * r, 0);
-                    w.spawnParticle(Particle.DUST, at, tipis(2), 0.03, 0.03, 0.03, 0, new Particle.DustOptions(LEAP_COLORS[1 + i % 2], 1.8f), false);
+                    w.spawnParticle(Particle.DUST, at, tipis(2), 0.03, 0.03, 0.03, 0, new Particle.DustOptions(i % 2 == 0 ? Color.fromRGB(30, 110, 255) : Color.fromRGB(90, 220, 255), 1.4f), false);
                 }
-                w.spawnParticle(Particle.PORTAL, portal, tipis(60), 0.6, 0.6, 0.6, 1.2, null, false);
             }
 
             private void vanish(World w) {
@@ -2192,6 +2251,7 @@ final class KillAnim {
                 e.setProfile(ResolvableProfile.resolvableProfile(member.getPlayerProfile()));
                 e.setImmovable(true);
                 e.setDescription(null);
+                e.getEquipment().setArmorContents(member.getInventory().getArmorContents());
                 ItemStack hand = doll.stand.getEquipment().getItemInMainHand();
                 if (!hand.getType().isAir()) e.getEquipment().setItemInMainHand(hand);
             });

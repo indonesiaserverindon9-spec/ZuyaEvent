@@ -16,6 +16,7 @@ import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.kyori.adventure.title.Title;
 import org.bukkit.*;
 import org.bukkit.attribute.Attribute;
+import org.bukkit.attribute.AttributeModifier;
 import org.bukkit.block.Block;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
@@ -122,6 +123,8 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
     private Location oldCenter;
     private double oldSize;
 
+    private BedWars bedwars;
+
     @Override
     public void onEnable() {
         saveDefaultConfig();
@@ -130,13 +133,23 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         getServer().getPluginManager().registerEvents(this, this);
         extras = new Extras(this);
         killAnim = new KillAnim(this);
+        bedwars = new BedWars(this);
+        getServer().getPluginManager().registerEvents(bedwars, this);
+        getCommand("bedwars").setExecutor(bedwars);
+        getCommand("bedwars").setTabCompleter(bedwars);
         getServer().getPluginManager().registerEvents(extras, this);
         getServer().getScheduler().runTaskTimer(this, this::tick, 20L, 20L);
         getServer().getScheduler().runTask(this, this::applyLobby);
+        getServer().getScheduler().runTaskTimer(this, () -> {
+            for (Player p : Bukkit.getOnlinePlayers()) {
+                if (hasSession(p) && !p.isDead() && eventWorld(p.getWorld())) eventHearts(p);
+            }
+        }, 20L, 20L);
     }
 
     @Override
     public void onDisable() {
+        if (bedwars != null) bedwars.stop();
         if (killAnim != null) killAnim.clear();
         stop();
         stopPurge();
@@ -370,6 +383,10 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
     // ---------- Aksi bersama (menu dan command) ----------
 
     private void leave(Player p) {
+        if (bedwars.playing(p)) {
+            bedwars.leave(p);
+            return;
+        }
         finishDeath(p);
         UUID id = p.getUniqueId();
         registered.remove(id);
@@ -383,6 +400,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
     }
 
     private void sendAllHome() {
+        bedwars.stop();
         stop();
         stopPurge();
         registered.clear();
@@ -568,6 +586,9 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
             if (on("open-purge")) extras.purgeChoice(p);
             else join(p, "purge");
         }));
+        if (bedwars.enabled()) {
+            buttons.add(button("<yellow>🛏 Bed Wars", (v, a) -> bedwars.playerMenu(p)));
+        }
         if (hasSession(p)) {
             buttons.add(button("<yellow>⏏ Keluar event", (v, a) -> leave(p)));
         }
@@ -580,6 +601,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         menu(p, "<gradient:#00e5ff:#b388ff><bold>ADMIN EVENT", List.of(
             button("<green>⚔ Speed UHC", (v, a) -> uhcMenu(p)),
             button("<red>☠ The Purge", (v, a) -> purgeMenu(p)),
+            button("<yellow>🛏 Bed Wars: " + (bedwars.enabled() ? "<green>ON" : "<red>OFF"), (v, a) -> bedwars.adminMenu(p)),
             button("<aqua>👥 Kelola player", (v, a) -> playerList(p, "PILIH PLAYER",
                 new ArrayList<>(Bukkit.getOnlinePlayers()), t -> playerMenu(p, t), () -> adminMenu(p))),
             button("<light_purple>✨ Fitur ekstra", (v, a) -> extras.menu(p)),
@@ -778,7 +800,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         return sessions.isConfigurationSection(p.getUniqueId().toString());
     }
 
-    private boolean saveSession(Player p) {
+    boolean saveSession(Player p) {
         p.closeInventory();
         String path = p.getUniqueId() + ".";
         sessions.set(path + "location", p.getLocation());
@@ -786,6 +808,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         sessions.set(path + "level", p.getLevel());
         sessions.set(path + "exp", (double) p.getExp());
         sessions.set(path + "health", p.getHealth());
+        saveHearts(p, path);
         sessions.set(path + "food", p.getFoodLevel());
         sessions.set(path + "mode", p.getGameMode().name());
         sessions.set(path + "effects", new ArrayList<>(p.getActivePotionEffects()));
@@ -802,14 +825,55 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         }
     }
 
-    private void clear(Player p) {
+    void clear(Player p) {
         p.setItemOnCursor(null);
         p.getInventory().clear();
         p.setLevel(0);
         p.setExp(0);
         p.setFoodLevel(20);
         for (PotionEffect effect : p.getActivePotionEffects()) p.removePotionEffect(effect.getType());
+        eventHearts(p);
         p.setHealth(p.getAttribute(Attribute.MAX_HEALTH).getValue());
+    }
+
+    // ---------- Hati (lifesteal tidak ikut ke event) ----------
+
+    // Modifier dari plugin lain; bawaan Minecraft (mis. Health Boost) dan dari item tidak disentuh
+    private List<AttributeModifier> pluginHearts(Player p) {
+        Set<NamespacedKey> fromItems = new HashSet<>();
+        for (ItemStack item : p.getInventory().getContents()) {
+            if (item == null || !item.hasItemMeta()) continue;
+            var modifiers = item.getItemMeta().getAttributeModifiers();
+            if (modifiers != null) modifiers.get(Attribute.MAX_HEALTH).forEach(m -> fromItems.add(m.getKey()));
+        }
+        List<AttributeModifier> found = new ArrayList<>();
+        for (AttributeModifier m : p.getAttribute(Attribute.MAX_HEALTH).getModifiers()) {
+            if (!m.getKey().getNamespace().equals("minecraft") && !fromItems.contains(m.getKey())) found.add(m);
+        }
+        return found;
+    }
+
+    private void saveHearts(Player p, String path) {
+        sessions.set(path + "hearts-base", p.getAttribute(Attribute.MAX_HEALTH).getBaseValue());
+        sessions.set(path + "hearts-modifiers", pluginHearts(p));
+    }
+
+    // Selama event semua pemain 10 hati
+    private void eventHearts(Player p) {
+        var health = p.getAttribute(Attribute.MAX_HEALTH);
+        pluginHearts(p).forEach(health::removeModifier);
+        if (health.getBaseValue() != 20) health.setBaseValue(20);
+    }
+
+    private void restoreHearts(Player p, String path) {
+        if (!sessions.contains(path + "hearts-base")) return;
+        var health = p.getAttribute(Attribute.MAX_HEALTH);
+        pluginHearts(p).forEach(health::removeModifier);
+        health.setBaseValue(sessions.getDouble(path + "hearts-base", 20));
+        for (Object o : sessions.getList(path + "hearts-modifiers", List.of())) {
+            if (o instanceof AttributeModifier m && health.getModifiers().stream()
+                    .noneMatch(old -> old.getKey().equals(m.getKey()))) health.addModifier(m);
+        }
     }
 
     void restore(Player p) {
@@ -831,6 +895,8 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
             return;
         }
         clear(p);
+        var swing = p.getAttribute(Attribute.ATTACK_SPEED); // Bed Wars: kembalikan cooldown normal
+        if (swing.getBaseValue() == 1024) swing.setBaseValue(4);
         List<?> items = sessions.getList(path + "items", List.of());
         p.getInventory().setContents(items.stream().map(o -> (ItemStack) o).toArray(ItemStack[]::new));
         p.setLevel(sessions.getInt(path + "level"));
@@ -840,6 +906,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
         for (Object o : sessions.getList(path + "effects", List.of())) {
             if (o instanceof PotionEffect effect) p.addPotionEffect(effect);
         }
+        restoreHearts(p, path);
         double max = p.getAttribute(Attribute.MAX_HEALTH).getValue();
         p.setHealth(Math.max(1, Math.min(max, sessions.getDouble(path + "health", max))));
         p.setScoreboard(Bukkit.getScoreboardManager().getMainScoreboard());
@@ -856,6 +923,10 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
     }
 
     private void join(Player p, String type, String kit) {
+        if (bedwars.playing(p)) {
+            msg(p, "<red>Keluar dulu dari Bed Wars (/bedwars leave).");
+            return;
+        }
         Location arena = getConfig().getLocation("arena-" + type);
         if (type.equals("purge")) kit = purgeKitName();
         if ((type.equals("uhc") ? kickedUhc : kickedPurge).contains(p.getUniqueId())) {
@@ -1237,6 +1308,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
 
     // Proteksi berlaku untuk peserta dan siapa pun di world arena, kecuali yang sedang bertanding
     private boolean locked(Player p, String key) {
+        if (bedwars.playing(p)) return false; // diatur BedWars
         if (inEvent(p) || !(hasSession(p) || eventWorld(p.getWorld()))) return false;
         // Petarung Purge boleh pukul, taruh dan pakai block; hancurkan ikut pengaturan
         if (inPurge(p) && !key.equals("allow-break")) return false;
@@ -1245,6 +1317,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
     }
 
     private boolean eventWorld(World w) {
+        if (bedwars.isArena(w)) return true;
         for (String key : List.of("arena-uhc", "arena-purge")) {
             Location l = getConfig().getLocation(key);
             if (l != null && l.isWorldLoaded() && w.equals(l.getWorld())) return true;
@@ -1321,6 +1394,9 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
             double in = Lens.ease(t / 34.0), out = Lens.ease((t - (length > 102 ? 110 : 66)) / 36.0);
             double distance = 8.5 - 4.2 * in + (length > 102 ? 4.5 : 2.4) * out;
             double height = 3.2 - 1.8 * in + 1.1 * out;
+            double zoom = killAnim.zoom(id);
+            distance *= zoom;
+            height = 1.2 + (height - 1.2) * zoom;
             Location eye = killAnim.firstPerson(id);
             if (eye == null) eye = KillAnim.camera(focus.clone().add(0, killAnim.lift(id), 0),
                 from + Math.PI * 2 / 3 * Lens.ease(t / (double) length), distance, height);
@@ -1535,7 +1611,7 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
     @EventHandler(priority = org.bukkit.event.EventPriority.HIGHEST)
     public void onRespawn(PlayerRespawnEvent e) {
         Player p = e.getPlayer();
-        if (!hasSession(p)) return;
+        if (!hasSession(p) || bedwars.playing(p)) return;
         Location arena = getConfig().getLocation("arena-uhc");
         if (running && spectators.contains(p.getUniqueId()) && arena != null && arena.isWorldLoaded()) {
             e.setRespawnLocation(arena);
@@ -2624,12 +2700,12 @@ public final class ZuyaEvent extends JavaPlugin implements Listener {
 
     private static void msg(Player p, String s) { p.sendMessage(mm("<dark_gray>[<aqua>Event<dark_gray>] " + s)); }
 
-    private static ActionButton button(String label, DialogActionCallback cb) {
+    static ActionButton button(String label, DialogActionCallback cb) {
         ClickCallback.Options opts = ClickCallback.Options.builder().uses(1).lifetime(Duration.ofMinutes(5)).build();
         return ActionButton.builder(mm(label)).width(180).action(DialogAction.customClick(cb, opts)).build();
     }
 
-    private static void menu(Player p, String title, List<ActionButton> buttons, int columns) {
+    static void menu(Player p, String title, List<ActionButton> buttons, int columns) {
         show(p, DialogBase.builder(mm(title)).build(),
             DialogType.multiAction(buttons).columns(columns)
                 .exitAction(ActionButton.builder(mm("Tutup")).build()).build());
